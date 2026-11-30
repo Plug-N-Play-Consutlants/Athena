@@ -260,6 +260,10 @@ class FantraxClient:
     def get_league(self) -> Any:
         return self.get(self.get_endpoint("league"))
 
+    def get_league_period_schedule(self) -> Any:
+        """Official fxea getLeagueInfo calendar; avoid transferring player pool."""
+        return self.get("general/getLeagueInfo", params={"excludePlayerInfo": "true"})
+
     def get_team_rosters(self, period: int) -> Any:
         """Documented fxea historical lineup-period snapshot (period=N).
 

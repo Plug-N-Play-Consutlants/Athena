@@ -432,6 +432,8 @@ def probe_daily_credit(*, league: str, scoring_date: str, season: str = '', clie
             return report
         report['shape'] = _daily_credit_shape(payload)
         report['date_marker_diagnostic'] = _explicit_date_markers(payload, scoring_date)
+        from Tools.fantrax_nhl_crosscheck import crosscheck
+        report['nhl_scoring_crosscheck'] = crosscheck(payload, scoring_date, identity_trace=True)
         # Explicit requested date is supplied by the operator; the preceding
         # calendar day is an observational negative control, not a scoring
         # period boundary or a claim about the current league calendar.
@@ -641,14 +643,23 @@ def main(argv=None):
     parser.add_argument('--period', required=True, type=int)
     parser.add_argument('--output', type=Path, help='Write SAFE schema diagnostic JSON')
     parser.add_argument('--scoring-date', help='Explicit YYYY-MM-DD date: run read-only daily credited-scoring probe')
+    parser.add_argument('--reconcile-week', action='store_true', help='With --scoring-date, aggregate seven days ending that date and compare validated archives')
     args = parser.parse_args(argv)
     if args.league:
         league = args.league
     else:
         from Core.config import get_workspace_value
         league = str(get_workspace_value('workspace.league_id', '') or '')
-    report = (probe_daily_credit(league=league, season=args.season, scoring_date=args.scoring_date)
-              if args.scoring_date else probe(league=league, season=args.season, period=args.period))
+    if args.reconcile_week:
+        if not args.scoring_date:
+            parser.error('--reconcile-week requires --scoring-date')
+        from Tools.fantrax_weekly_credit_reconciliation import probe_weekly_credit
+        report = probe_weekly_credit(league=league, season=args.season, period=args.period,
+                                     week_ending=args.scoring_date, archive_output=_ROOT / 'Output')
+    elif args.scoring_date:
+        report = probe_daily_credit(league=league, season=args.season, scoring_date=args.scoring_date)
+    else:
+        report = probe(league=league, season=args.season, period=args.period)
     output = json.dumps(report, indent=2, ensure_ascii=False)
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -656,7 +667,7 @@ def main(argv=None):
         print(f'Safe diagnostic written: {args.output}')
     else:
         print(output)
-    return 0 if report['status'] in ('period_identity_unverified', 'response_received_unverified') else 2
+    return 0 if report['status'] in ('period_identity_unverified', 'response_received_unverified', 'aggregate_equal_unverified_lineups', 'aggregate_mismatch', 'archive_unavailable') else 2
 
 
 if __name__ == '__main__':

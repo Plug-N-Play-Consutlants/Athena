@@ -59,6 +59,13 @@ def _fantrax_daily_credit_output_path(scoring_date: str) -> Path:
     return PROJECT_ROOT / "Output" / f"fantrax_daily_credit_{scoring_date}.json"
 
 
+def _fantrax_weekly_output_path(season: str, period: str, week_ending: str) -> Path:
+    """Bounded, date-scoped read-only weekly report path."""
+    base = _fantrax_probe_output_path(season, period)
+    date_path = _fantrax_daily_credit_output_path(week_ending)
+    return base.parent / f"fantrax_weekly_credit_{season}_p{int(period):02d}_{week_ending}.json"
+
+
 def _export_nhl_source_traces(archive: zipfile.ZipFile, output_root: Path,
                               included: list[str], errors: list[str]) -> int:
     """Attach allowlisted NHL acquisition metadata, never unfiltered source files.
@@ -652,7 +659,10 @@ class AthenaStudio:
         ttk.Label(daily_controls, text="Optional daily credit date (YYYY-MM-DD)").pack(side=LEFT, padx=(0, 7))
         credit_date = StringVar(value="")
         ttk.Entry(daily_controls, textvariable=credit_date, width=13).pack(side=LEFT)
-        ttk.Label(daily_controls, text="Dated probe compares with preceding day; blank = period probe").pack(side=LEFT, padx=(10, 0))
+        ttk.Label(daily_controls, text="Dated probe; blank = period probe").pack(side=LEFT, padx=(10, 0))
+        weekly = BooleanVar(value=False)
+        ttk.Checkbutton(frame, text="Reconcile seven days ending on date against archived period scores (read-only)",
+                        variable=weekly).pack(anchor="w", pady=(5, 0))
         display = Text(frame, wrap="word", height=14, font=("Consolas", 9), undo=False)
         display.pack(fill=BOTH, expand=True, pady=(12, 8))
         # Keep the full JSON directly selectable and compatible with Ctrl+A/C.
@@ -679,6 +689,8 @@ class AthenaStudio:
 
         def report_path() -> Path | None:
             try:
+                if weekly.get():
+                    return _fantrax_weekly_output_path(season.get(), period.get(), credit_date.get().strip())
                 if credit_date.get().strip():
                     return _fantrax_daily_credit_output_path(credit_date.get().strip())
                 return _fantrax_probe_output_path(season.get(), period.get())
@@ -696,7 +708,8 @@ class AthenaStudio:
                 return
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
-                expected_schema = ("athena.fantrax_daily_credit_probe.v1" if credit_date.get().strip()
+                expected_schema = ("athena.fantrax_weekly_credit_reconciliation.v1" if weekly.get()
+                                   else "athena.fantrax_daily_credit_probe.v1" if credit_date.get().strip()
                                    else "athena.fantrax_period_probe.v1")
                 if not isinstance(data, dict) or data.get("schema") != expected_schema:
                     raise ValueError("Report does not match the expected diagnostic schema")
@@ -718,6 +731,8 @@ class AthenaStudio:
             args = ["--season", season.get(), "--period", period.get(), "--output", str(path)]
             if credit_date.get().strip():
                 args.extend(["--scoring-date", credit_date.get().strip()])
+            if weekly.get():
+                args.append("--reconcile-week")
             self._run_threaded("Fantrax Player-Period Diagnostic", script + args)
 
         buttons = ttk.Frame(frame)

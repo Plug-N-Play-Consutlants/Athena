@@ -83,10 +83,11 @@ def main() -> int:
     checks.append(check("sample_trace_models_gavin_prompt", "Gavin McKenna" in sample.prompt, sample.prompt))
     checks.append(check("sample_trace_surfaces_missing_evidence", "cap" in sample.evidence_missing, str(sample.evidence_missing)))
     checks.append(check("sample_trace_surfaces_missing_capabilities", "historical_assessment" in sample_summary.get("missing_expected_capabilities", []), str(sample_summary)))
-    out_dir = ROOT / "Reports" / "execution_trace_validation_tmp"
-    path = persist_execution_trace(sample, folder=out_dir)
-    loaded = load_execution_trace(path)
-    checks.append(check("trace_persist_and_load", loaded.get("trace_id") == sample.trace_id, str(path.relative_to(ROOT))))
+    from tempfile import TemporaryDirectory
+    with TemporaryDirectory(prefix="athena_execution_trace_validation_") as tmp:
+        path = persist_execution_trace(sample, folder=Path(tmp))
+        loaded = load_execution_trace(path)
+        checks.append(check("trace_persist_and_load", loaded.get("trace_id") == sample.trace_id, path.name))
 
     diag = execution_trace_diagnostics()
     checks.append(check("diagnostics_serializable", isinstance(diag, dict) and diag.get("panel") == "execution_trace", str(diag.keys())))

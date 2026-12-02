@@ -172,7 +172,8 @@ def main() -> int:
             failures.append("Diagnostics ZIP export must be available in Developer Mode and View Logs")
         if 'archive.write(path, rel)' not in text or 'LOG_DIR.rglob("*")' not in text:
             failures.append("Diagnostics export must include actual command log files")
-        build_ui = text[text.index("def _build_ui"):text.index("def _status_group")]
+        build_ui_node = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "_build_ui")
+        build_ui = ast.get_source_segment(text, build_ui_node) or ""
         visible_leaks = [label for label in REMOVED_DEFAULT_SURFACE if label in build_ui]
         if visible_leaks:
             failures.append("Removed actions still visible in default surface: " + ", ".join(visible_leaks))

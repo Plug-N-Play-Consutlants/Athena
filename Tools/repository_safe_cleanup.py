@@ -8,6 +8,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
 
+# Preserve standalone script and importlib-based validation entrypoints.
+import sys
+_SOURCE_ROOT = str(Path(__file__).resolve().parents[1])
+if _SOURCE_ROOT not in sys.path:
+    sys.path.insert(0, _SOURCE_ROOT)
+
 SAFE_RUNTIME_DIR_NAMES = {
     "__pycache__",
     ".pytest_cache",
@@ -254,6 +260,9 @@ def run_cleanup(root: Path | None = None, apply: bool = False) -> CleanupReport:
         report_path=str(out),
     )
     out.write_text(json.dumps(report.to_dict(), indent=2), encoding="utf-8")
+    from Tools.report_lifecycle import record_routine_reports
+    if not apply:
+        record_routine_reports(project_root, [out])
     return report
 
 

@@ -1,13 +1,11 @@
 """Athena canonical runtime cleanup utilities.
 
-This module removes Python bytecode caches and quarantines misplaced nested
-Athena folders that caused patches to land under Athena/Athena instead of the
-canonical project root.
+This module removes Python bytecode caches and reports misplaced nested runtime
+folders for manual review. The canonical Athena package is never quarantined.
 """
 from __future__ import annotations
 
 import shutil
-import time
 from dataclasses import dataclass, asdict
 from pathlib import Path
 
@@ -32,22 +30,6 @@ class CleanupReport:
         data = asdict(self)
         data["notes"] = data.get("notes") or []
         return data
-
-
-def _is_safe_nested_athena(nested: Path) -> bool:
-    """Return True when nested Athena is safe to quarantine.
-
-    The canonical root is the parent directory. A nested folder is never the
-    active runtime, but we still avoid deleting if it contains suspicious paths
-    such as a drive root marker. This is conservative and Windows-safe.
-    """
-    if not nested.exists() or not nested.is_dir():
-        return False
-    try:
-        nested.relative_to(PROJECT_ROOT)
-    except ValueError:
-        return False
-    return nested.name.lower() == "athena" and nested.parent == PROJECT_ROOT
 
 
 def audit_runtime() -> dict:
@@ -98,20 +80,12 @@ def clean_runtime(quarantine_nested: bool = True) -> CleanupReport:
     report.nested_runtime_duplicate = (nested / "Core").exists() or (nested / "Scout").exists()
 
     # The canonical project includes an Athena/ package for engine modules.
-    # Only quarantine a nested Athena folder when it contains runtime duplicates
-    # such as Athena/Core or Athena/Scout from a bad extraction.
-    if quarantine_nested and report.nested_runtime_duplicate and _is_safe_nested_athena(nested):
-        ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
-        suffix = time.strftime("%Y%m%d_%H%M%S")
-        dest = ARCHIVE_DIR / f"nested_athena_runtime_duplicate_{suffix}"
-        try:
-            shutil.move(str(nested), str(dest))
-            report.nested_athena_quarantined = True
-            report.quarantine_path = str(dest)
-            notes.append(f"Quarantined nested Athena runtime duplicate folder to {dest}")
-        except Exception as exc:  # pragma: no cover
-            notes.append(f"Could not quarantine {nested}: {exc}")
-            report.status = "WARN"
+    # Report nested duplicates for explicit ownership review, never move the package.
+    if quarantine_nested and report.nested_runtime_duplicate:
+        # Athena is a canonical source package. Never move it or its children
+        # automatically: nested paths may include uncommitted source.
+        report.status = "WARN"
+        notes.append("Nested runtime detected; manual review required. Canonical Athena package preserved.")
 
     post = audit_runtime()
     if post["nested_runtime_duplicate_present"]:

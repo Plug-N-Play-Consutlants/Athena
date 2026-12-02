@@ -137,6 +137,8 @@ def write_report() -> Path:
     payload = json.dumps(report, indent=2, sort_keys=True)
     path.write_text(payload + "\n", encoding="utf-8")
     stamped.write_text(payload + "\n", encoding="utf-8")
+    from Tools.report_lifecycle import record_routine_reports
+    record_routine_reports(PROJECT_ROOT, [stamped])
     return path
 
 

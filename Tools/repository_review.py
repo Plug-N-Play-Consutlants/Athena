@@ -17,6 +17,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
 
+# Preserve standalone script and importlib-based validation entrypoints.
+import sys
+_SOURCE_ROOT = str(Path(__file__).resolve().parents[1])
+if _SOURCE_ROOT not in sys.path:
+    sys.path.insert(0, _SOURCE_ROOT)
+
 REPOSITORY_REVIEW_VERSION = "0.5.6.2.4"
 IGNORED_DIRS = {
     ".git", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
@@ -377,6 +383,8 @@ def write_repository_review_reports(project_root: Path | str | None = None, repo
         paths[key].write_text(shim_md, encoding="utf-8")
     for key in ("duplicate_markdown", "duplicate_latest_markdown"):
         paths[key].write_text(duplicate_md, encoding="utf-8")
+    from Tools.report_lifecycle import record_routine_reports
+    record_routine_reports(root, paths.values())
     return report
 
 

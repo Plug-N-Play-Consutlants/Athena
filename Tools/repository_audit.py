@@ -16,6 +16,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
 
+# Preserve standalone script and importlib-based validation entrypoints.
+import sys
+_SOURCE_ROOT = str(Path(__file__).resolve().parents[1])
+if _SOURCE_ROOT not in sys.path:
+    sys.path.insert(0, _SOURCE_ROOT)
+
 AUDIT_VERSION = "0.5.6.2.0"
 ROOT_MARKERS = ("Core/version.py", "Scout/app.py", "Tools/athena_studio.py")
 IGNORED_DIRS = {
@@ -364,6 +370,8 @@ def write_repository_audit_report(project_root: Path | str | None = None, report
     path.write_text(json.dumps(report.to_dict(), indent=2, sort_keys=True), encoding="utf-8")
     latest = reports / "repository_audit_latest.json"
     latest.write_text(json.dumps(report.to_dict(), indent=2, sort_keys=True), encoding="utf-8")
+    from Tools.report_lifecycle import record_routine_reports
+    record_routine_reports(root, [path])
     return path
 
 

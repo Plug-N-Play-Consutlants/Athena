@@ -21,7 +21,7 @@ import webbrowser
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
-from tkinter import BOTH, END, LEFT, RIGHT, TOP, Y, BooleanVar, Frame, Scrollbar, StringVar, Text, Tk, Toplevel, filedialog, messagebox, simpledialog
+from tkinter import BOTH, END, LEFT, RIGHT, TOP, Y, BooleanVar, Frame, Menu, Scrollbar, StringVar, Text, Tk, Toplevel, filedialog, messagebox, simpledialog
 from tkinter import ttk
 
 
@@ -33,6 +33,9 @@ SCOUT_PORT_RANGE = range(8765, 8795)
 HISTORY_FILE = LOG_DIR / "athena_studio_history.jsonl"
 STUDIO_SETTINGS_FILE = LOG_DIR / "athena_studio_settings.json"
 STUDIO_COMMAND_LOG_DIR = LOG_DIR / "athena_studio_commands"
+STORAGE_AUDIT_LABEL = "Local Storage Audit"
+STORAGE_CLEANUP_LABEL = "Storage Cleanup — Cleanup Doctor"
+FANTRAX_RULES_HISTORY_LABEL = "Fantrax Rules & History Discovery"
 
 
 
@@ -267,6 +270,11 @@ BUILD_VALIDATION_REGISTRY: tuple[tuple[str, str, str, str], ...] = (
     ("targeted-regression", "Live event source integration", "Tests/validate_live_event_source_integration.py", "Feed provenance, event filtering, and deterministic source fixtures."),
     ("targeted-regression", "Multi-sport Scout routing", "Tests/validate_multi_sport_scout_routing.py", "Cross-sport identity and event routing without Public/Fantasy leakage."),
     ("targeted-regression", "Studio operations console", "Tests/validate_athena_studio_operations_console.py", "Current Studio interface, Developer Mode, and default workflow actions."),
+    ("targeted-regression", "Fantrax rules and history discovery", "Tests/test_fantrax_rules_history_07106754.py", "Read-only source discovery, safe metadata and fail-closed credit gate."),
+    ("targeted-regression", "Studio diagnostic access", "unittest:-m unittest Tests.test_studio_diagnostic_access_07106755", "Live Tk menu access and diagnostic/log/report callback routing in both Developer Mode states."),
+    ("targeted-regression", "Local storage inspection", "unittest:-m unittest Tests.test_storage_audit_07106756", "Read-only storage inventory, duplicate and hardlink semantics, and Studio menu access."),
+    ("targeted-regression", "Report lifecycle and storage cleanup", "unittest:-m unittest Tests.test_report_lifecycle_07106757", "Journal-verified cleanup, retention, scope, and Studio controls."),
+    ("targeted-regression", "Legacy report consolidation", "unittest:-m unittest Tests.test_legacy_report_archive_07106758", "Lossless chunk archive, coverage, protected retirement and restoration."),
     ("targeted-regression", "Studio reload workflow", "Tests/validate_studio_reload_workflow.py", "Supported Studio reload/relaunch behavior."),
 )
 
@@ -527,6 +535,7 @@ class AthenaStudio:
         only when a specific lower-level script is needed.
         """
         self._setup_style()
+        self._build_access_menu()
         self.root.configure(background="#f3f4f6")
 
         header = ttk.Frame(self.root, style="Studio.TFrame")
@@ -609,6 +618,293 @@ class AthenaStudio:
         if bool(self._studio_settings.get("auto_runtime_audit_on_start", False)):
             self.runtime_audit(auto=True)
 
+    def _build_access_menu(self) -> None:
+        """Persistent access to existing workflows, independent of tile layout."""
+        menu = Menu(self.root, tearoff=False)
+        diagnostics = Menu(menu, tearoff=False)
+        for label, command in (
+            ("Verify Build", self.verify_build),
+            ("Cancel Verification", self.cancel_verify_build),
+            ("Studio Health", self.doctor_studio),
+            ("Fantrax Diagnostics", self.show_fantrax_diagnostics),
+            (STORAGE_AUDIT_LABEL, self.show_storage_audit),
+            (STORAGE_CLEANUP_LABEL, self.show_storage_cleanup),
+            (FANTRAX_RULES_HISTORY_LABEL, lambda: self._show_fantrax_period_diagnostic(rules_history=True)),
+            ("Acceptance Explorer", self.show_acceptance_explorer),
+            ("Historical League Sweep", self.acquire_historical_leagues),
+        ):
+            diagnostics.add_command(label=label, command=command)
+        logs = Menu(menu, tearoff=False)
+        for label, command in (
+            ("View Logs", self.open_logs),
+            ("Scout Log", self.show_scout_log),
+            ("Copy Console", self.copy_console),
+            ("Export Studio Log", self.export_studio_log),
+            ("Export Diagnostics", self.export_diagnostics_logs),
+            ("History", self.show_history),
+        ):
+            logs.add_command(label=label, command=command)
+        reports = Menu(menu, tearoff=False)
+        for label, command in (
+            ("Open Reports", self.open_reports),
+            ("Latest Debug Export", self.show_latest_debug),
+            ("Repository Cleanup Report", self.open_repository_cleanup_report),
+        ):
+            reports.add_command(label=label, command=command)
+        menu.add_cascade(label="Diagnostics", menu=diagnostics)
+        menu.add_cascade(label="Logs", menu=logs)
+        menu.add_cascade(label="Reports", menu=reports)
+        self.root.configure(menu=menu)
+        # Retain references for runtime UI checks and prevent accidental disposal.
+        self.access_menu = menu
+        self.access_submenus = (diagnostics, logs, reports)
+
+    def show_storage_audit(self) -> None:
+        """Inspect the installed workspace without invoking cleanup or providers."""
+        if getattr(self, "_storage_audit_active", False):
+            messagebox.showinfo(STORAGE_AUDIT_LABEL, "A storage audit is already running.", parent=self.root)
+            return
+        if str(PROJECT_ROOT) not in sys.path:
+            sys.path.insert(0, str(PROJECT_ROOT))
+        from Tools.storage_audit import scan_storage
+        window = Toplevel(self.root)
+        window.title(STORAGE_AUDIT_LABEL)
+        window.geometry("1000x680")
+        frame = ttk.Frame(window, padding=12)
+        frame.pack(fill=BOTH, expand=True)
+        ttk.Label(frame, text="Inspect local workspace — no cleanup or provider requests").pack(anchor="w")
+        status = StringVar(value="Ready. Close Scout and avoid sync during the scan for stable totals.")
+        ttk.Label(frame, textvariable=status, wraplength=900).pack(anchor="w", pady=5)
+        hashes = BooleanVar(value=True)
+        ttk.Checkbutton(frame, text="Check exact duplicates (reads equal-size files)", variable=hashes).pack(anchor="w")
+        body = ttk.Frame(frame); body.pack(fill=BOTH, expand=True, pady=8)
+        display = Text(body, wrap="word", font=("Consolas", 9))
+        scroll = ttk.Scrollbar(body, orient="vertical", command=display.yview)
+        display.configure(yscrollcommand=scroll.set)
+        scroll.pack(side=RIGHT, fill=Y); display.pack(side=LEFT, fill=BOTH, expand=True)
+        buttons = ttk.Frame(frame); buttons.pack(fill="x")
+        result = {"text": ""}
+        cancel = threading.Event()
+        events = queue.Queue()
+        def copy_storage_report():
+            if result["text"]:
+                window.clipboard_clear(); window.clipboard_append(result["text"])
+                window.update_idletasks()
+        def save_report():
+            if not result["text"]: return
+            target = filedialog.asksaveasfilename(parent=window, title="Save storage report", defaultextension=".json",
+                                                 initialfile="athena_local_storage_audit.json", filetypes=[("JSON", "*.json")])
+            if target:
+                try:
+                    with Path(target).open("x", encoding="utf-8") as handle:
+                        handle.write(result["text"])
+                    status.set("Report saved. No scanned files were changed by the audit.")
+                except OSError:
+                    messagebox.showerror(STORAGE_AUDIT_LABEL, "Could not save report. Choose a new filename; existing files are never overwritten.", parent=window)
+        def poll():
+            try:
+                while True:
+                    kind, value = events.get_nowait()
+                    if kind == "progress": status.set(value)
+                    elif kind == "result":
+                        result["text"] = json.dumps(value, indent=2, ensure_ascii=True)
+                        display.delete("1.0", END); display.insert(END, result["text"]); display.see("1.0")
+                        status.set(f"{value['status']} — {value['totals']['files']:,} files, {value['totals']['logical_bytes']/1e9:.3f} GB logical. Review before sharing.")
+                        copy_button.configure(state="normal"); save_button.configure(state="normal")
+                        run_button.configure(state="normal"); cancel_button.configure(state="disabled")
+                        return
+                    elif kind == "error":
+                        status.set(f"Audit failed: {value}")
+                        run_button.configure(state="normal"); cancel_button.configure(state="disabled")
+                        return
+            except queue.Empty:
+                pass
+            if window.winfo_exists(): window.after(100, poll)
+        def run():
+            if getattr(self, "_storage_audit_active", False): return
+            self._storage_audit_active = True
+            cancel.clear(); result["text"] = ""
+            display.delete("1.0", END)
+            run_button.configure(state="disabled"); cancel_button.configure(state="normal")
+            copy_button.configure(state="disabled"); save_button.configure(state="disabled")
+            do_hash = hashes.get()
+            def worker():
+                try:
+                    data = scan_storage(PROJECT_ROOT, cancel=cancel, progress=lambda msg: events.put(("progress", msg)), hash_duplicates=do_hash)
+                    events.put(("result", data))
+                except Exception as exc:
+                    events.put(("error", type(exc).__name__))
+                finally:
+                    self._storage_audit_active = False
+            threading.Thread(target=worker, daemon=True).start()
+            window.after(100, poll)
+        def close():
+            cancel.set(); window.destroy()
+        run_button = ttk.Button(buttons, text="Run Audit", command=run); run_button.pack(side=LEFT, padx=4)
+        cancel_button = ttk.Button(buttons, text="Cancel", command=cancel.set, state="disabled"); cancel_button.pack(side=LEFT, padx=4)
+        copy_button = ttk.Button(buttons, text="Copy Report", command=copy_storage_report, state="disabled"); copy_button.pack(side=LEFT, padx=4)
+        save_button = ttk.Button(buttons, text="Save Report…", command=save_report, state="disabled"); save_button.pack(side=LEFT, padx=4)
+        ttk.Button(buttons, text="Close", command=close).pack(side=RIGHT)
+        window.protocol("WM_DELETE_WINDOW", close)
+
+    def show_storage_cleanup(self) -> None:
+        """Reviewed retention plans, not the legacy broad cleanup pathway."""
+        from Tools import report_lifecycle as lifecycle
+        from Tools import legacy_report_archive as legacy
+        if getattr(self, "_storage_cleanup_window", None) and self._storage_cleanup_window.winfo_exists():
+            self._storage_cleanup_window.lift(); return
+        window = Toplevel(self.root); self._storage_cleanup_window = window
+        window.title(STORAGE_CLEANUP_LABEL); window.geometry("1100x800")
+        frame=ttk.Frame(window,padding=12); frame.pack(fill=BOTH,expand=True)
+        ttk.Label(frame,text="Recognized generated reports only. Close Scout and stop active operations before preview/apply.",wraplength=980).pack(anchor="w")
+        ttk.Label(frame,text="Protected: durable journal, provider evidence, source, configuration, Git, recent and pinned reports. Unverified legacy pairs require a separately approved, lossless archive.",wraplength=980).pack(anchor="w",pady=3)
+        policy_error = False
+        try: policy=lifecycle.load_policy(PROJECT_ROOT)
+        except (OSError,ValueError,TypeError,AttributeError):
+            policy={"retention":lifecycle.DEFAULTS,"automatic_new_scout_exports":False,"automatic_new_routine_reports":False}; policy_error=True
+        options=ttk.Frame(frame); options.pack(fill="x",pady=5)
+        labels={"scout_exports":"Scout export pairs (journal-verified or verified legacy archive)","repository_reports":"Repository review/audit/decision/governance reports","preview_reports":"Previous cleanup previews (never applied receipts)","release_hygiene":"Release hygiene reports","validation_samples":"Completed synthetic execution-trace validation samples"}
+        checked={}; counts={}; controls=[]
+        for key in lifecycle.CATEGORIES:
+            row=ttk.Frame(options); row.pack(fill="x")
+            checked[key]=BooleanVar(value=key=="scout_exports")
+            counts[key]=StringVar(value=str(policy["retention"][key]))
+            check=ttk.Checkbutton(row,text=labels[key],variable=checked[key]); check.pack(side=LEFT)
+            ttk.Label(row,text="Keep generations:").pack(side=RIGHT,padx=5)
+            entry=ttk.Entry(row,textvariable=counts[key],width=5); entry.pack(side=RIGHT)
+            controls.extend([check,entry])
+        auto=BooleanVar(value=policy["automatic_new_scout_exports"])
+        ac=ttk.Checkbutton(frame,text="Automatically retain only the latest managed NEW Scout export pairs (legacy files require preview)",variable=auto); ac.pack(anchor="w"); controls.append(ac)
+        auto_routine=BooleanVar(value=policy["automatic_new_routine_reports"])
+        ar=ttk.Checkbutton(frame,text="Automatically retain newly generated routine audit/review/preview reports (not decisions or applied receipts)",variable=auto_routine); ar.pack(anchor="w"); controls.append(ar)
+        archive_legacy=BooleanVar(value=False)
+        archive_row=ttk.Frame(frame); archive_row.pack(fill="x",pady=4)
+        archive_check=ttk.Checkbutton(archive_row,text="Consolidate unverified older Scout pairs into a lossless compressed archive",variable=archive_legacy)
+        archive_check.pack(side=LEFT); controls.append(archive_check)
+        status=StringVar(value="Ready. Preview is read-only." if not policy_error else "Policy unreadable: defaults shown; review and save explicitly.")
+        ttk.Label(frame,textvariable=status,wraplength=980).pack(anchor="w",pady=5)
+        body=ttk.Frame(frame); body.pack(fill=BOTH,expand=True)
+        display=Text(body,wrap="none",font=("Consolas",9)); scroll=ttk.Scrollbar(body,orient="vertical",command=display.yview)
+        display.configure(yscrollcommand=scroll.set); scroll.pack(side=RIGHT,fill=Y); display.pack(side=LEFT,fill=BOTH,expand=True)
+        buttons=ttk.Frame(frame); buttons.pack(fill="x",pady=5)
+        state={"plan":None,"text":"","busy":False}; events=queue.Queue()
+        def values():
+            retention={k:int(v.get()) for k,v in counts.items()}
+            if any(not 1<=n<=100 for n in retention.values()): raise ValueError("Retention must be 1–100.")
+            return retention
+        def show(text):
+            state["text"]=text; display.delete("1.0",END); display.insert(END,text); display.see("1.0")
+            copy.configure(state="normal")
+        def set_busy(busy):
+            state["busy"]=busy
+            for control in controls+[preview_btn,save_btn,pin_btn,restore_btn]: control.configure(state="disabled" if busy else "normal")
+            apply_btn.configure(state="disabled")
+            close_btn.configure(state="disabled" if busy else "normal")
+        def poll():
+            try:
+                while True:
+                    kind,val=events.get_nowait()
+                    if kind=="progress": status.set(val); continue
+                    set_busy(False)
+                    if kind=="preview":
+                        state["plan"]=val
+                        lines=[f"Status: {val['status']}",f"Candidates: {len(val['candidates']):,}",f"Source bytes eligible for retirement: {val['bytes']:,} ({val['bytes']/1048576:.2f} MiB)",
+                               f"Direct removal: {val['direct_remove_bytes']/1048576:.2f} MiB",f"Legacy archive input: {val['archive_source_bytes']/1048576:.2f} MiB (net savings measured after compression)",f"Retained/skipped: {val['skipped']}","", "Retained/protected report footprint:"]
+                        lines.extend(f"{v['bytes']:>14,} bytes | {v['files']:>6,} files | {k}" for k,v in sorted(val['retained_summary'].items(),key=lambda item:-item[1]['bytes']))
+                        lines.append("\nScout generations and eligibility:")
+                        lines.extend(f"{item['generation']} | {item['bytes']:>12,} bytes | {item['action'].upper():>7} | {item['reason']}" for item in val['scout_generations'])
+                        lines.append("\nExact proposed paths:")
+                        lines.extend(f"{item['size']:>12,}  {item['action'].upper():>7}  {item['path']}" for item in val['candidates'])
+                        show("\n".join(lines)); status.set("Review paths and pin anything important before applying. Archive creation is not part of preview.")
+                        if val['status']=='ready' and val['candidates']: apply_btn.configure(state="normal")
+                    elif kind=="applied":
+                        state["plan"]=None; show(json.dumps(val,indent=2)); status.set(f"Retired {len(val['removed']):,} files; measured net reduction {val['net_measured_logical_bytes']/1048576:.2f} MiB; {len(val['skipped'])} skipped." + (" Archive failed; unverified originals retained." if val.get('archive_error') else ""))
+                    elif kind=="archive_catalog":
+                        state["plan"]=None; show(json.dumps(val['files'],indent=2)); status.set("Archive verified. Choose a generation to restore.")
+                        choose_restore(val['archive'],val['files'])
+                    elif kind=="restored":
+                        state["plan"]=None; show(json.dumps(val,indent=2)); status.set("Archived generation restored to the selected folder. Original archive and live journal unchanged.")
+                    else:
+                        state["plan"]=None; status.set(f"Operation failed: {val}. No further action taken; preview again.")
+                    return
+            except queue.Empty: pass
+            if window.winfo_exists(): window.after(100,poll)
+        def launch(kind,call):
+            set_busy(True); status.set({"preview":"Inspecting report families…","applied":"Revalidating approved plan and applying cleanup…","archive_catalog":"Verifying historical archive…","restored":"Restoring selected historical generation…"}[kind])
+            def worker():
+                try: events.put((kind,call()))
+                except Exception as exc: events.put(("error",type(exc).__name__))
+            threading.Thread(target=worker,daemon=False).start(); window.after(100,poll)
+        def do_preview():
+            try: retention=values()
+            except ValueError: status.set("Retention must be a whole number from 1–100."); return
+            selection=[k for k,v in checked.items() if v.get()]
+            state["plan"]=None
+            archive_option=archive_legacy.get()
+            launch("preview",lambda:lifecycle.preview(PROJECT_ROOT,selected=selection,retention=retention,archive_legacy=archive_option,progress=lambda msg:events.put(("progress",msg))))
+        def do_apply():
+            plan=state["plan"]
+            if not plan or not plan["candidates"]: return
+            try:
+                if values()!=plan["retention"] or [k for k,v in checked.items() if v.get()]!=plan["selected"] or archive_legacy.get()!=plan["archive_legacy"]:
+                    status.set("Settings changed. Preview again."); apply_btn.configure(state="disabled"); return
+            except ValueError: status.set("Settings changed. Preview again."); return
+            prompt=f"Retire up to {len(plan['candidates']):,} approved report files ({plan['bytes']/1048576:.2f} MiB source bytes)?\nDirect deletion: {plan['direct_remove_bytes']/1048576:.2f} MiB.\nLegacy archive input: {plan['archive_source_bytes']/1048576:.2f} MiB."
+            if plan['archive_source_bytes']:
+                prompt+="\n\nLegacy originals are retired only after a smaller lossless archive is written, flushed, verified and recorded. Net savings depend on compression. Retain the private archive; restoration is available here."
+            prompt+="\n\nClose Scout and stop active operations first. Canonical data is excluded. Direct deletion cannot be undone."
+            if not messagebox.askyesno(STORAGE_CLEANUP_LABEL,prompt,parent=window): return
+            launch("applied",lambda:lifecycle.apply(PROJECT_ROOT,plan,approved=True,progress=lambda msg:events.put(("progress",msg))))
+        def do_save():
+            try:
+                lifecycle.save_policy(PROJECT_ROOT,values(),auto.get(),auto_routine.get()); status.set("Retention policy saved. Existing reports still require preview and approval.")
+            except (OSError,ValueError,TypeError): status.set("Policy not saved. Check counts and Reports directory.")
+        def do_pin():
+            path=filedialog.askopenfilename(parent=window,initialdir=str(PROJECT_ROOT/"Reports"),title="Choose an existing generated report to preserve")
+            if not path:return
+            try:
+                rel=Path(path).relative_to(PROJECT_ROOT).as_posix()
+                if not lifecycle.classify(rel): raise ValueError("Unrecognized report")
+                p,_=lifecycle.safe_file(PROJECT_ROOT,rel)
+                with Path(str(p)+".pin").open("x",encoding="utf-8") as f: f.write("Preserve this report generation.\n")
+                state["plan"]=None; apply_btn.configure(state="disabled"); status.set("Report pinned. Run a fresh preview.")
+            except FileExistsError: status.set("Report already pinned.")
+            except (OSError,ValueError): status.set("Could not pin: choose a recognized report under Reports.")
+        def choose_restore(rel, files):
+            chooser=Toplevel(window); chooser.title("Restore archived Scout generation"); chooser.transient(window)
+            panel=ttk.Frame(chooser,padding=12); panel.pack(fill=BOTH,expand=True)
+            stamps=sorted({lifecycle.classify(x['path'])[2] for x in files},reverse=True)
+            ttk.Label(panel,text="Restore an exact JSON/TXT pair into a separate folder. Existing files will never be overwritten.",wraplength=560).pack(anchor="w")
+            selected_stamp=StringVar(value=stamps[0]); ttk.Combobox(panel,textvariable=selected_stamp,values=stamps,state="readonly",width=37).pack(anchor="w",pady=8)
+            def restore_selected():
+                destination=filedialog.askdirectory(parent=chooser,title="Select separate restore folder (outside Athena)")
+                if not destination: return
+                stamp=selected_stamp.get(); chooser.destroy()
+                launch("restored",lambda:legacy.restore_pair(PROJECT_ROOT,rel,stamp,Path(destination),progress=lambda msg:events.put(("progress",msg))))
+            ttk.Button(panel,text="Choose folder and restore",command=restore_selected).pack(side=LEFT,padx=3)
+            ttk.Button(panel,text="Cancel",command=chooser.destroy).pack(side=LEFT,padx=3)
+            chooser.grab_set()
+        def do_restore():
+            path=filedialog.askopenfilename(parent=window,initialdir=str(PROJECT_ROOT/"Reports"),title="Choose a Scout legacy archive",filetypes=[("Scout legacy archive","scout_legacy_archive_*.zip"),("ZIP files","*.zip")])
+            if not path: return
+            try:
+                rel=Path(path).relative_to(PROJECT_ROOT).as_posix(); legacy._archive_rel(rel)
+            except ValueError: status.set("Choose a Scout legacy archive directly under Reports."); return
+            state["plan"]=None
+            launch("archive_catalog",lambda:{"archive":rel,"files":legacy.archive_catalog(PROJECT_ROOT,rel,progress=lambda msg:events.put(("progress",msg)))})
+        def do_copy():
+            window.clipboard_clear(); window.clipboard_append(state["text"]); window.update_idletasks()
+        def close():
+            if not state["busy"]: window.destroy(); self._storage_cleanup_window=None
+        restore_btn=ttk.Button(archive_row,text="Restore Archived Generation…",command=do_restore); restore_btn.pack(side=RIGHT,padx=3)
+        preview_btn=ttk.Button(buttons,text="Preview Cleanup",command=do_preview); preview_btn.pack(side=LEFT,padx=3)
+        apply_btn=ttk.Button(buttons,text="Apply Approved Cleanup",command=do_apply,state="disabled"); apply_btn.pack(side=LEFT,padx=3)
+        save_btn=ttk.Button(buttons,text="Save Retention Policy",command=do_save); save_btn.pack(side=LEFT,padx=3)
+        pin_btn=ttk.Button(buttons,text="Pin Report…",command=do_pin); pin_btn.pack(side=LEFT,padx=3)
+        copy=ttk.Button(buttons,text="Copy Report",command=do_copy,state="disabled"); copy.pack(side=LEFT,padx=3)
+        close_btn=ttk.Button(buttons,text="Close",command=close); close_btn.pack(side=RIGHT)
+        window.protocol("WM_DELETE_WINDOW",close)
+
     def show_fantrax_diagnostics(self) -> None:
         """One existing Developer Diagnostics entry for related Fantrax tools.
 
@@ -617,7 +913,7 @@ class AthenaStudio:
         """
         window = Toplevel(self.root)
         window.title("Fantrax Diagnostics")
-        window.geometry("460x225")
+        window.geometry("460x265")
         window.transient(self.root)
         frame = ttk.Frame(window, padding=14)
         frame.pack(fill=BOTH, expand=True)
@@ -628,23 +924,31 @@ class AthenaStudio:
             window.destroy()
             self.show_fantrax_period_diagnostic()
 
+        def open_rules() -> None:
+            window.destroy()
+            self._show_fantrax_period_diagnostic(rules_history=True)
+
         def open_draft() -> None:
             window.destroy()
             self.discover_draft_source()
 
         ttk.Button(frame, text="Player-period contract", command=open_period).pack(fill="x", pady=(0, 7))
+        ttk.Button(frame, text=FANTRAX_RULES_HISTORY_LABEL, command=open_rules).pack(fill="x", pady=(0, 7))
         ttk.Button(frame, text="Draft-pick source", command=open_draft).pack(fill="x")
         ttk.Button(frame, text="Cancel", command=window.destroy).pack(anchor="e", pady=(10, 0))
 
     def show_fantrax_period_diagnostic(self) -> None:
+        self._show_fantrax_period_diagnostic()
+
+    def _show_fantrax_period_diagnostic(self, rules_history: bool = False) -> None:
         """Run and inspect safe provider-contract diagnostics within Studio."""
         window = Toplevel(self.root)
-        window.title("Fantrax Player-Period Diagnostic")
+        window.title(FANTRAX_RULES_HISTORY_LABEL if rules_history else "Fantrax Player-Period Diagnostic")
         window.geometry("760x475")
         window.transient(self.root)
         frame = ttk.Frame(window, padding=12)
         frame.pack(fill=BOTH, expand=True)
-        ttk.Label(frame, text="Fantrax Player-Period Contract", font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        ttk.Label(frame, text=FANTRAX_RULES_HISTORY_LABEL if rules_history else "Fantrax Player-Period Contract", font=("Segoe UI", 12, "bold")).pack(anchor="w")
         ttk.Label(frame, text="Read-only source inspection. Candidate period request comparisons do not certify fantasy credit.", wraplength=670).pack(anchor="w", pady=(5, 10))
         controls = ttk.Frame(frame)
         controls.pack(fill="x")
@@ -656,13 +960,14 @@ class AthenaStudio:
         ttk.Entry(controls, textvariable=period, width=6).pack(side=LEFT)
         daily_controls = ttk.Frame(frame)
         daily_controls.pack(fill="x", pady=(7, 0))
-        ttk.Label(daily_controls, text="Optional daily credit date (YYYY-MM-DD)").pack(side=LEFT, padx=(0, 7))
+        ttk.Label(daily_controls, text="Week ending (YYYY-MM-DD)" if rules_history else "Optional daily credit date (YYYY-MM-DD)").pack(side=LEFT, padx=(0, 7))
         credit_date = StringVar(value="")
         ttk.Entry(daily_controls, textvariable=credit_date, width=13).pack(side=LEFT)
-        ttk.Label(daily_controls, text="Dated probe; blank = period probe").pack(side=LEFT, padx=(10, 0))
+        ttk.Label(daily_controls, text="Required for discovery" if rules_history else "Dated probe; blank = period probe").pack(side=LEFT, padx=(10, 0))
         weekly = BooleanVar(value=False)
-        ttk.Checkbutton(frame, text="Reconcile seven days ending on date against archived period scores (read-only)",
-                        variable=weekly).pack(anchor="w", pady=(5, 0))
+        if not rules_history:
+            ttk.Checkbutton(frame, text="Reconcile seven days ending on date against archived period scores (read-only)",
+                            variable=weekly).pack(anchor="w", pady=(5, 0))
         display = Text(frame, wrap="word", height=14, font=("Consolas", 9), undo=False)
         display.pack(fill=BOTH, expand=True, pady=(12, 8))
         # Keep the full JSON directly selectable and compatible with Ctrl+A/C.
@@ -689,6 +994,9 @@ class AthenaStudio:
 
         def report_path() -> Path | None:
             try:
+                if rules_history:
+                    base = _fantrax_weekly_output_path(season.get(), period.get(), credit_date.get().strip())
+                    return base.with_name(base.name.replace("fantrax_weekly_credit_", "fantrax_rules_history_"))
                 if weekly.get():
                     return _fantrax_weekly_output_path(season.get(), period.get(), credit_date.get().strip())
                 if credit_date.get().strip():
@@ -708,7 +1016,7 @@ class AthenaStudio:
                 return
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
-                expected_schema = ("athena.fantrax_weekly_credit_reconciliation.v1" if weekly.get()
+                expected_schema = ("athena.fantrax_rules_history_discovery.v1" if rules_history else "athena.fantrax_weekly_credit_reconciliation.v1" if weekly.get()
                                    else "athena.fantrax_daily_credit_probe.v1" if credit_date.get().strip()
                                    else "athena.fantrax_period_probe.v1")
                 if not isinstance(data, dict) or data.get("schema") != expected_schema:
@@ -731,9 +1039,23 @@ class AthenaStudio:
             args = ["--season", season.get(), "--period", period.get(), "--output", str(path)]
             if credit_date.get().strip():
                 args.extend(["--scoring-date", credit_date.get().strip()])
-            if weekly.get():
+            if rules_history:
+                args.append("--rules-history")
+            elif weekly.get():
                 args.append("--reconcile-week")
-            self._run_threaded("Fantrax Player-Period Diagnostic", script + args)
+            if rules_history:
+                if getattr(self, "_fantrax_rules_history_active", False):
+                    messagebox.showinfo(FANTRAX_RULES_HISTORY_LABEL, "Discovery is already running.", parent=window)
+                    return
+                self._fantrax_rules_history_active = True
+                def run_discovery():
+                    try:
+                        self._run_command(FANTRAX_RULES_HISTORY_LABEL, script + args)
+                    finally:
+                        self._fantrax_rules_history_active = False
+                threading.Thread(target=run_discovery, daemon=True).start()
+            else:
+                self._run_threaded("Fantrax Player-Period Diagnostic", script + args)
 
         buttons = ttk.Frame(frame)
         buttons.pack(fill="x")
@@ -741,7 +1063,8 @@ class AthenaStudio:
         ttk.Button(buttons, text="View Report", command=show_report).pack(side=LEFT, padx=(0, 8))
         ttk.Button(buttons, text="Copy Report", command=copy_report).pack(side=LEFT)
         ttk.Button(buttons, text="Close", command=window.destroy).pack(side=RIGHT)
-        show_report()
+        if not rules_history:
+            show_report()
 
     def _status_group(self, parent) -> None:
         """Render a compact System Status strip instead of a large dashboard block."""

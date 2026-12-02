@@ -251,16 +251,44 @@ def _record_failed_session_turn(question: str, mode: str, stage: str, exc: Excep
     return _record_session_turn(question, mode, answer)
 
 
-def _write_session_log() -> Dict[str, Any]:
-    """Overwrite the temporary Scout session prompt/response comparison log."""
+def _write_session_log(scope: str = "latest") -> Dict[str, Any]:
+    """Serialize only the requested portion of the durable Scout journal."""
+    with SESSION_LOCK:
+        return _write_session_log_locked(scope)
+
+
+def _write_session_log_locked(scope: str) -> Dict[str, Any]:
+    from Tools.report_lifecycle import export_state, record_scout_export, _linked
+    from Scout.session_export import render_session_text
+    if scope not in {"latest", "incremental", "current", "full"}:
+        return {"ok": False, "error": "Unknown session export scope.", "turn_count": 0}
     reports = PROJECT_ROOT / "Reports"
     reports.mkdir(parents=True, exist_ok=True)
+    if _linked(reports.lstat()):
+        return {"ok": False, "error": "Reports directory is linked; export refused.", "turn_count": 0}
     export_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     txt_name = f"scout_session_log_{export_id}.txt"
     json_name = f"scout_session_log_{export_id}.json"
     txt_path = reports / txt_name
     json_path = reports / json_name
     turns = _journal_turns()
+    if scope == "latest":
+        turns = turns[-1:]
+    elif scope == "current":
+        turns = [t for t in turns if str(t.get("journal_id", "")).startswith(SESSION_INSTANCE + ":")]
+    elif scope == "incremental":
+        try:
+            cursor = export_state(PROJECT_ROOT).get("last_exported_id")
+        except (OSError, ValueError, TypeError):
+            return {"ok": False, "error": "Export cursor unavailable; use another scope.", "turn_count": 0}
+        if cursor:
+            positions = [i for i,t in enumerate(turns) if t.get("journal_id") == cursor]
+            if not positions:
+                return {"ok": False, "error": "Previous export cursor not present in journal; choose full history explicitly.", "turn_count": 0}
+            turns = turns[positions[-1]+1:]
+        else:
+            # First incremental export is bounded to this process, not the entire history.
+            turns = [t for t in turns if str(t.get("journal_id", "")).startswith(SESSION_INSTANCE + ":")]
     if not turns:
         return {"ok": False, "error": "No recorded Scout inquiries are available. Session export was not created.", "turn_count": 0}
     payload = {
@@ -268,93 +296,25 @@ def _write_session_log() -> Dict[str, Any]:
         "version": SCOUT_VERSION,
         "export_runtime": _runtime_provenance(),
         "turn_count": len(turns),
+        "scope": scope,
         "turns": turns,
     }
-    json_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-    lines = [
-        "Scout Session Prompt/Response Log",
-        "=================================",
-        f"Created: {payload['created']}",
-        f"Scout: {SCOUT_VERSION}",
-        "Note: Scout header is the export process; per-turn version is authoritative for historical requests.",
-        f"Turns: {len(turns)}",
-        "",
-    ]
-    for idx, turn in enumerate(turns, 1):
-        answer = turn.get("answer", {}) if isinstance(turn, dict) else {}
-        lines.extend([
-            f"--- Turn {idx} ---",
-            f"Time: {turn.get('timestamp', '')}",
-            f"Mode: {turn.get('mode', '')}",
-            f"Presentation: {turn.get('presentation_mode', 'normal')}",
-            f"Prompt: {turn.get('question', '')}",
-            "Request runtime: " + json.dumps(turn.get("runtime_provenance") or {"status": "legacy_turn_no_runtime_provenance"}, ensure_ascii=False, sort_keys=True),
-            "USER-VISIBLE RESPONSE:",
-            str(turn.get("user_visible_text") or "[Browser-rendered response was not captured for this turn.]"),
-            "",
-            "INTERNAL EXECUTION RESULT:",
-            f"Title: {answer.get('title', '')}",
-            f"Intent: {answer.get('intent', '')}",
-            f"Confidence: {answer.get('confidence', '')}",
-            "Internal response text:",
-            str(answer.get("text") or answer.get("engine_conclusion") or ""),
-        ])
-        player_sections = [section for section in ((answer.get("athena_response") or {}).get("ui_sections") or [])
-                           if isinstance(section, dict) and section.get("section_type") == "player_experience"]
-        if player_sections:
-            data = player_sections[0].get("data") or {}
-            identity = data.get("identity") or {}
-            lines.append("Player card:")
-            for key in ("full_name", "team", "position", "age", "jersey_number", "photo_url", "assessment_badges"):
-                lines.append(f"  {key}: {json.dumps(identity.get(key), ensure_ascii=False)}")
-            for box in data.get("stat_boxes") or []:
-                lines.append(f"  {box.get('label')}: {box.get('value')}")
-        assessment = answer.get("professional_assessment")
-        if isinstance(assessment, dict):
-            lines.append("Professional assessment:")
-            for key in ("current_tier", "career_legacy", "career_stage", "window_seasons", "trend", "recent_games", "recent_points", "source"):
-                lines.append(f"  {key}: {json.dumps(assessment.get(key), ensure_ascii=False)}")
-        facts = answer.get("observed_facts") or []
-        if facts:
-            lines.append("Observed facts:")
-            lines.extend(f"  - {fact}" for fact in facts)
-        for section, key in (("Primary evidence", "source_links"), ("Additional evidence", "more_source_links")):
-            items=answer.get(key) or []
-            if items:
-                lines.append(section + ":")
-                for item in items:
-                    lines.append(f"  - {item.get('title') or item.get('label','')} | {item.get('publisher','')} | {item.get('published_at','')} | {item.get('url','')}")
-                    if item.get('summary'): lines.append(f"    Summary: {item.get('summary')}")
-        prompts=answer.get("suggested_prompts") or []
-        if prompts:
-            lines.append("Investigative follow-ups:")
-            lines.extend(f"  - {item}" for item in prompts)
-        limits = answer.get("known_limitations") or []
-        if limits:
-            lines.append("Known limitations:"); lines.extend(f"  - {item}" for item in limits)
-        developer=answer.get("developer") or {}
-        lifecycle=developer.get("request_lifecycle") if isinstance(developer,dict) else None
-        if isinstance(lifecycle,dict):
-            lines.append("Request lifecycle diagnostics:")
-            lines.append(f"  stage: {lifecycle.get('stage')}")
-            lines.append(f"  exception_type: {lifecycle.get('exception_type')}")
-            lines.append(f"  missing_attribute: {lifecycle.get('missing_attribute')}")
-            lines.append(f"  object_type: {lifecycle.get('object_type')}")
-            for frame in lifecycle.get("frames") or []:
-                lines.append(f"  at {frame.get('file')}:{frame.get('line')} in {frame.get('function')}")
-        live=developer.get("live_evidence") if isinstance(developer,dict) else None
-        if isinstance(live,dict):
-            lines.append("Live evidence diagnostics:")
-            for key in ("acquisition_escalation","feed_count","event_count","selected_count","discovery_match_count","corroborating_event_count","ignored_count","evidence_sufficiency"):
-                lines.append(f"  {key}: {json.dumps(live.get(key), ensure_ascii=False)}")
-            ignored=live.get("ignored_events") or []
-            if ignored:
-                lines.append("  Rejected evidence:")
-                for item in ignored: lines.append(f"    - {item.get('title','')} | reasons={item.get('reasons',[])}")
-        lines.append("")
-    txt_path.write_text("\n".join(lines), encoding="utf-8")
+    with json_path.open("x", encoding="utf-8") as stream:
+        json.dump(payload, stream, indent=2, ensure_ascii=False)
+    with txt_path.open("x", encoding="utf-8") as stream:
+        stream.write(render_session_text(payload))
+    retention_warning = None
+    pruned = 0
+    try:
+        pruned = record_scout_export(PROJECT_ROOT, [json_path, txt_path], turns[-1].get("journal_id"))
+    except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
+        # Successful exports remain available even if retention is blocked.
+        retention_warning = "Retention skipped: " + type(exc).__name__
     return {
         "ok": True,
+        "scope": scope,
+        "retention_warning": retention_warning,
+        "pruned_files": pruned,
         "turn_count": len(turns),
         "text_path": str(txt_path),
         "json_path": str(json_path),
@@ -663,6 +623,12 @@ INDEX_HTML = r'''<!doctype html>
         <button type="button" id="askBtn">Ask Scout</button>
         <button type="button" class="secondary" id="analyzeBtn" style="display:none;">Sync League</button>
         <button type="button" class="secondary" id="exportBtn">Export Debug</button>
+        <select id="sessionExportScope" aria-label="Session export scope" title="Choose the amount of history to export">
+          <option value="latest" selected>Latest inquiry</option>
+          <option value="incremental">Since previous export</option>
+          <option value="current">Current Scout process</option>
+          <option value="full">Full historical journal</option>
+        </select>
         <button type="button" class="secondary" id="sessionLogBtn">Export Session Log</button>
       </div>
     </div>
@@ -1251,7 +1217,8 @@ async function exportSessionLog() {
   const previousText = button ? button.textContent : '';
   if (button) button.textContent = 'Exporting...';
   setBusy(true, 'Creating session prompt/response log...');
-  const data = await postJSON('/api/session/export', {mode: mode.value});
+  const scope = document.getElementById('sessionExportScope').value;
+  const data = await postJSON('/api/session/export', {mode: mode.value, scope});
   setBusy(false);
   if (button) button.textContent = previousText;
   if (!data.http_ok || data.error || !data.ok) {
@@ -1266,13 +1233,14 @@ async function exportSessionLog() {
   renderAnswer({
     title:'Session log ready',
     confidence:0.95,
-    engine_conclusion:'Scout wrote the current session prompt/response log for comparison testing. The files are in Reports and the TXT download should open in a new tab if popups are allowed.',
+    engine_conclusion:'Scout wrote the selected session log for comparison testing. The TXT download should open in a new tab if popups are allowed.',
     observed_facts:[
+      `Scope: ${data.scope || 'latest'}`,
       `Turns: ${data.turn_count || 0}`,
       `TXT export: ${data.text_path || 'created'}`,
       `JSON export: ${data.json_path || 'created'}`
     ],
-    known_limitations:['This is a temporary acceptance-testing log and may be overwritten by the next export.'],
+    known_limitations:[data.retention_warning || 'Managed exports are subject to retention; preserve important reports using a pin or save them separately. The durable journal remains intact.'],
     developer:data
   }, 'Export Session Log');
 }
@@ -1715,7 +1683,8 @@ class ScoutRequestHandler(BaseHTTPRequestHandler):
                 _json_response(self, result, 200 if result.get("ok") else 500)
                 return
             if path == "/api/session/export":
-                result = _write_session_log()
+                body = _read_json_body(self)
+                result = _write_session_log(str(body.get("scope") or "latest"))
                 _json_response(self, result, 200 if result.get("ok") else HTTPStatus.CONFLICT)
                 return
             if path == "/api/debug/export":

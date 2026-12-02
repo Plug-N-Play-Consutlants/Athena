@@ -644,13 +644,22 @@ def main(argv=None):
     parser.add_argument('--output', type=Path, help='Write SAFE schema diagnostic JSON')
     parser.add_argument('--scoring-date', help='Explicit YYYY-MM-DD date: run read-only daily credited-scoring probe')
     parser.add_argument('--reconcile-week', action='store_true', help='With --scoring-date, aggregate seven days ending that date and compare validated archives')
+    parser.add_argument('--rules-history', action='store_true', help='Read-only rules and history discovery')
     args = parser.parse_args(argv)
     if args.league:
         league = args.league
     else:
         from Core.config import get_workspace_value
         league = str(get_workspace_value('workspace.league_id', '') or '')
-    if args.reconcile_week:
+    if args.rules_history:
+        if not args.scoring_date or args.reconcile_week:
+            parser.error('--rules-history requires --scoring-date and cannot combine with --reconcile-week')
+        from Tools.fantrax_rules_history_discovery import discover
+        try:
+            report = discover(league=league, season=args.season, period=args.period, week_ending=args.scoring_date)
+        except ValueError:
+            parser.error('invalid discovery context')
+    elif args.reconcile_week:
         if not args.scoring_date:
             parser.error('--reconcile-week requires --scoring-date')
         from Tools.fantrax_weekly_credit_reconciliation import probe_weekly_credit
@@ -667,7 +676,7 @@ def main(argv=None):
         print(f'Safe diagnostic written: {args.output}')
     else:
         print(output)
-    return 0 if report['status'] in ('period_identity_unverified', 'response_received_unverified', 'aggregate_equal_unverified_lineups', 'aggregate_mismatch', 'archive_unavailable') else 2
+    return 0 if report['status'] in ('period_identity_unverified', 'response_received_unverified', 'aggregate_equal_unverified_lineups', 'aggregate_mismatch', 'archive_unavailable', 'discovery_complete_unverified', 'partial_discovery_unverified') else 2
 
 
 if __name__ == '__main__':

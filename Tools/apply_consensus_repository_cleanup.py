@@ -248,6 +248,9 @@ def write_report(actions: list[CleanupAction], *, applied: bool) -> Path:
         writer.writeheader()
         for action in actions:
             writer.writerow(asdict(action))
+    from Tools.report_lifecycle import record_routine_reports
+    if not applied:
+        record_routine_reports(PROJECT_ROOT, [report, csv_path])
     return report
 
 

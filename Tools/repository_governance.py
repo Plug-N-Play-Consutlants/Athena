@@ -22,6 +22,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
 
+# Preserve standalone script and importlib-based validation entrypoints.
+import sys
+_SOURCE_ROOT = str(Path(__file__).resolve().parents[1])
+if _SOURCE_ROOT not in sys.path:
+    sys.path.insert(0, _SOURCE_ROOT)
+
 GOVERNANCE_VERSION = "0.5.3.1.8-cleanup-approval-architecture-queue"
 ACTIVE_ROOTS = {
     "Athena",
@@ -753,6 +759,13 @@ def build_architecture_governance(audit: dict[str, object]) -> dict[str, object]
     }
 
 
+def _retain_generated_reports(output_dir: Path, *paths: Path) -> None:
+    if output_dir.name != "repository_governance" or output_dir.parent.name != "Reports":
+        return
+    from Tools.report_lifecycle import record_routine_reports
+    record_routine_reports(output_dir.parent.parent, paths)
+
+
 def write_architecture_report(report: dict[str, object], output_dir: Path) -> dict[str, str]:
     output_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
@@ -787,6 +800,7 @@ def write_architecture_report(report: dict[str, object], output_dir: Path) -> di
         lines.append(f"- P{rec.get('priority')} `{rec.get('area')}`: {rec.get('action')} ({rec.get('affected_count', 0)})")
     lines.extend(["", "## Guardrail", "", "This report is advisory. It does not authorize source deletion, source consolidation, or release locking by itself.", ""])
     md_path.write_text("\n".join(lines), encoding="utf-8")
+    _retain_generated_reports(output_dir, json_path, md_path)
     return {"json": str(json_path), "summary": str(md_path)}
 
 
@@ -870,6 +884,7 @@ def write_outputs(audit: dict[str, object], output_dir: Path) -> dict[str, str]:
         lines.append(f"- P{rec.get('priority')}: {rec.get('action')} ({rec.get('affected_count', 0)})")
     lines.extend(["", "## Cleanup Rule", "", "Only `DELETE_SAFE` entries are safe for automated deletion. Everything else requires preview and explicit approval.", ""])
     md_path.write_text("\n".join(lines), encoding="utf-8")
+    _retain_generated_reports(output_dir, json_path, csv_path, md_path)
     return {"json": str(json_path), "csv": str(csv_path), "summary": str(md_path)}
 
 
@@ -901,6 +916,7 @@ def write_architecture_review_queue_report(report: dict[str, object], output_dir
             lines.append(f"  - reason: {item.get('reason')}")
     lines.extend(["", "## Guardrail", "", str(report.get("guardrail", "Diagnostic only.")), ""])
     md_path.write_text("\n".join(lines), encoding="utf-8")
+    _retain_generated_reports(output_dir, json_path, md_path)
     return {"json": str(json_path), "summary": str(md_path)}
 
 
@@ -928,6 +944,7 @@ def write_duplicate_report(report: dict[str, object], output_dir: Path) -> dict[
         for path in group["files"][:10]:
             lines.append(f"  - `{path}`")
     md_path.write_text("\n".join(lines), encoding="utf-8")
+    _retain_generated_reports(output_dir, json_path, md_path)
     return {"json": str(json_path), "summary": str(md_path)}
 
 
@@ -949,6 +966,7 @@ def write_recommendation_report(audit: dict[str, object], output_dir: Path) -> d
         lines.append("")
     lines.extend(["## Guardrail", "", "Do not delete, move, or consolidate anything outside `DELETE_SAFE` until the recommendation report has been reviewed and approved.", ""])
     md_path.write_text("\n".join(lines), encoding="utf-8")
+    _retain_generated_reports(output_dir, json_path, md_path)
     return {"json": str(json_path), "summary": str(md_path)}
 
 

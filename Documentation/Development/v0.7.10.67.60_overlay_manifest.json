@@ -1,0 +1,75 @@
+{
+  "version": "0.7.10.67.60",
+  "baseline_version": "0.7.10.67.59",
+  "baseline_commit": "f09af6536c10f300f3005b2a8399df6eba9212d2",
+  "archive_root": "AthenaEngine/",
+  "manifest_excludes_self": true,
+  "developer_tests": {
+    "passed": 23,
+    "scope": "targeted source workspace",
+    "full_repository_tested": false
+  },
+  "local_acceptance": "pending",
+  "files": [
+    {
+      "path": "Athena/Investigation/nhl_period_production.py",
+      "operation": "replace",
+      "bytes": 28746,
+      "sha256": "ddc5ff39ff2023770335d9c3fd967d705e73233319fcca268f8baa72a1dabbab",
+      "baseline_git_blob": "27a19dabd3821423c9da2fbd5fad20639381e310"
+    },
+    {
+      "path": "Athena/Investigation/historical_roster_attribution.py",
+      "operation": "replace",
+      "bytes": 18201,
+      "sha256": "c640ed404e827cf79511ea0e08fad0b932c860ac15b481d5d810eb6c3e2c3ba3",
+      "baseline_git_blob": "4b671202383b01a195ad02105e10dd1dac0d63b9"
+    },
+    {
+      "path": "Athena/Investigation/standings_archive.py",
+      "operation": "replace",
+      "bytes": 6331,
+      "sha256": "933f3969ba559beefd1e20057509a43a0293eb8dbd1dc993a60ed4848f54e53c",
+      "baseline_git_blob": "72ad77d623692ff86c29426fd2100778e54f8c62"
+    },
+    {
+      "path": "Athena/Investigation/sync_period_scoring_audit.py",
+      "operation": "replace",
+      "bytes": 13869,
+      "sha256": "d73f46bfc49ecd7f3bec9353a35885b221d0bf6dfdc4f5294c29ac7f1c88e9a9",
+      "baseline_git_blob": "4c3ac619cc284d6f756f701fed3b922f114bd580"
+    },
+    {
+      "path": "Athena/Investigation/historical_player_credit.py",
+      "operation": "add",
+      "bytes": 21095,
+      "sha256": "c0b815cbaf1c15c75fe6b14a8ee771e2e35a89dde1a911dac65dc364c502ae00"
+    },
+    {
+      "path": "Core/version.py",
+      "operation": "replace",
+      "bytes": 511,
+      "sha256": "5f7ffdcfbb9bae6e807e061b021252b9b99b97cbddb35830c458b9d13ace7f4b",
+      "baseline_git_blob": "5cadb67211b751d7fe890d4db0d48af2a3dc9843"
+    },
+    {
+      "path": "Tools/fantrax_weekly_credit_reconciliation.py",
+      "operation": "replace",
+      "bytes": 30832,
+      "sha256": "24aad6fae80ff66c36afdb1347a0c6a5a875870bd4f9cd9e9e0b1bcb2f887b3f",
+      "baseline_git_blob": "f9c44e41f5e550bf009a62b3aea10d7c8e77b96b"
+    },
+    {
+      "path": "Tests/test_historical_player_credit_07106760.py",
+      "operation": "add",
+      "bytes": 15518,
+      "sha256": "44195788b2a58d2f65ee5dc39a89d77ba0d44bd0f632f8cb8c47f109ffe1a383"
+    },
+    {
+      "path": "Documentation/Development/v0.7.10.67.60_historical_player_credit_reconstruction.md",
+      "operation": "add",
+      "bytes": 5751,
+      "sha256": "9d59613bc6f8a6bb49c60ceb7bdfe57d3bae51a5b3dd61e1be4b12a9870b4e50"
+    }
+  ]
+}

@@ -178,9 +178,8 @@ def backfill_period_rosters(*, league_id: str | None, season: Any, through_perio
 def reconcile_period_points(rosters: dict, nhl: dict, comparison: dict) -> dict:
     """Explain team scoring conservatively, with an exact Fantrax delta.
 
-    Only 'reconciled' teams with full active-player identity coverage and exact
-    points equality can be characterized as credited contributions. Other teams
-    receive candidates with a clear discrepancy or coverage warning.
+    Even fully reconciled teams have snapshot-based candidates, not certified
+    credited contributions. Missing identity or numeric agreement is explicit.
     """
     if not rosters.get("verified") or not nhl.get("verified") or comparison.get("status") != "compared":
         return {"status": "incomplete", "teams": [], "reason": "Historical rosters, NHL production and comparable Fantrax standings required"}
@@ -270,6 +269,10 @@ def reconcile_period_points(rosters: dict, nhl: dict, comparison: dict) -> dict:
                         "exceptions": exceptions,
                         "contributors": contributors[:10],
                         "all_scoring_contributors": contributors})
+    # Use the same read-only reconstruction contract in Scout and Sync. Do
+    # not embed duplicate player-day records in routine editorial/audit output.
+    from Athena.Investigation.historical_player_credit import reconstruct_player_credit, summarize_player_credit
+    reconstruction = summarize_player_credit(reconstruct_player_credit(rosters, nhl, comparison))
     reconciled = sum(r["status"] == "reconciled" for r in results)
     numeric_matched = sum(r["difference"] == 0 for r in results)
     return {"schema": "athena.period_attribution.v1", "status": "reconciled" if reconciled == len(results) else "partial",
@@ -281,5 +284,6 @@ def reconcile_period_points(rosters: dict, nhl: dict, comparison: dict) -> dict:
             "total_absolute_unexplained_points": sum(abs(t["difference"]) for t in results if t["difference"] is not None),
             "reserve_nhl_points_excluded": sum(t["reserve_nhl_points_excluded"] for t in results),
             "eligibility_evidence": "period_roster_snapshot_only_not_game_effective",
+            "historical_player_credit_reconstruction": reconstruction,
             "teams": results,
             "interpretation": "Numeric agreement between NHL G+A for snapshot ACTIVE players and Fantrax team-period points; even exact totals cannot independently verify game-effective lineup credit"}

@@ -22,6 +22,7 @@ if str(ROOT) not in sys.path:
 from Core.project_paths import OUTPUT_DIR, RAW_DIR
 from Athena.workspace import get_workspace_value
 from Athena.Investigation.fantrax_period_calendar import resolve_unified_period
+from Athena.Investigation.period_timeline import league_reporting_calendar
 from Athena.Investigation.historical_roster_attribution import acquire_period_rosters, reconcile_period_points
 from Athena.Investigation.nhl_period_production import acquire_nhl_period_production
 from Athena.Investigation.standings_archive import compare_archived
@@ -53,7 +54,8 @@ def write_period_audit(output: Path, league_id: str, season: Any, period: int,
         try:
             previous = json.loads(path.read_text(encoding='utf-8'))
             if (previous.get('teams') != payload['teams'] or
-                previous.get('eligibility_evidence') != payload.get('eligibility_evidence')):
+                previous.get('eligibility_evidence') != payload.get('eligibility_evidence') or
+                previous.get('historical_player_credit_reconstruction') != payload.get('historical_player_credit_reconstruction')):
                 # Retroactive Fantrax corrections and improved NHL identities
                 # should be reviewable instead of silently overwriting history.
                 revisions = path.parent/'revisions'
@@ -75,7 +77,7 @@ def run(*, league_info: dict | None = None, league_id: str | None = None,
         output_dir: Path | None = None, raw_dir: Path | None = None,
         clock: datetime | None = None, max_periods: int = 4,
         nhl_acquirer: Callable[..., dict] | None = None,
-        requested_periods: list[int] | None = None) -> dict:
+        requested_periods: list[int] | None = None, league_name: str | None = None) -> dict:
     now = clock or datetime.now(timezone.utc)
     target = Path(output_dir) if output_dir is not None else OUTPUT_DIR
     raw = Path(raw_dir) if raw_dir is not None else RAW_DIR
@@ -105,6 +107,14 @@ def run(*, league_info: dict | None = None, league_id: str | None = None,
         # a date-only resolver only when explicitly injected; no period is
         # treated as complete merely because an archive exists.
         calendar = resolve_unified_period(league_info, at=now)
+        # Use the shared reporting-policy mapping, not provider timestamps, for
+        # JHLPAA NHL production. Only use the workspace name when its league ID
+        # matches this audit; a different configured league is not evidence.
+        configured_name = league_name
+        if configured_name is None and str(get_workspace_value('league_id') or '') == league:
+            configured_name = get_workspace_value('league_name')
+        if configured_name is not None:
+            calendar = league_reporting_calendar(calendar, league_name=str(configured_name))
         if calendar.get('status') != 'calendar_closed' or type(calendar.get('period')) is not int:
             raise ValueError('No authenticated elapsed Fantrax period calendar')
         if calendar.get('boundary_kind') not in ('points_based_roster_period', 'scoring'):
@@ -160,7 +170,10 @@ def run(*, league_info: dict | None = None, league_id: str | None = None,
                     raise ValueError('Cumulative standings baseline missing or invalid')
                 boundary = {'status': 'verified_boundary',
                             'boundary_kind': calendar['boundary_kind'],
-                            'start_at': bounds['start_at'], 'end_at': bounds['end_at']}
+                            'start_at': bounds['start_at'], 'end_at': bounds['end_at'],
+                            'league_id': league, 'season': str(year), 'period': period}
+                boundary.update({key: bounds[key] for key in ('start', 'end', 'league_reporting_policy',
+                                'reporting_date_source', 'provider_start', 'provider_end') if key in bounds})
                 fetch_nhl = nhl_acquirer or acquire_nhl_period_production
                 nhl = fetch_nhl(league_id=league, season=year, period=period,
                                 boundary=boundary, period_rosters=snapshot,
@@ -176,6 +189,7 @@ def run(*, league_info: dict | None = None, league_id: str | None = None,
                              numeric_matched_teams=attribution['numeric_matched_teams'],
                              identity_complete_teams=attribution['fully_reconciled_teams'],
                              team_count=attribution['team_count'],
+                             historical_player_credit_reconstruction=attribution.get('historical_player_credit_reconstruction', {}),
                              unmatched_active_ids=attribution.get('unmatched_active_ids', []),
                              point_discrepancies=[{'team_id':t['team_id'], 'team_name':t['team_name'],
                                                    'difference':t['difference'],

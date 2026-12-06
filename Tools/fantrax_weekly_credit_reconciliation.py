@@ -237,6 +237,78 @@ def _reconcile_weekly_payloads(payloads: dict, *, start_date: str, end_date: str
     return summary
 
 
+def _reconstruct_weekly_player_evidence(payloads, summary, *, league, season, period,
+                                        archive_output, archives):
+    """Reuse validated observations and local normalized archives in memory.
+
+    This does not issue additional provider requests or export identifiers.
+    The existing weekly diagnostic remains aggregate-only even when it can
+    perform an exact player/date join against v67.60 official production.
+    """
+    from Athena.Investigation.historical_player_credit import (
+        reconstruct_player_credit, summarize_player_credit,
+    )
+    import json
+    from Athena.Investigation.historical_roster_attribution import roster_path, _valid_cached
+    from Athena.Investigation.standings_archive import compare_archived
+    empty = {"status": "nhl_production_unavailable", "records": [],
+             "limitations": ["Run the historical scoring investigation for this reporting week first"]}
+    if archive_output is None or not str(league).isalnum() or not str(season).isdigit():
+        return summarize_player_credit(empty)
+    target = Path(archive_output)
+    try:
+        nhl = json.loads((target / "PeriodPlayerProduction" / str(league) / str(season) /
+                          f"period_{period:03d}.json").read_text(encoding="utf-8"))
+        if (not isinstance(nhl, dict) or nhl.get("verified") is not True or
+                nhl.get("league_id") != str(league) or nhl.get("season") != str(season) or
+                nhl.get("period") != period or nhl.get("reporting_dates") !=
+                [summary["start_date"], summary["end_date"]]):
+            return summarize_player_credit({**empty, "status": "nhl_archive_scope_unverified"})
+    except (OSError, ValueError, TypeError, KeyError):
+        return summarize_player_credit(empty)
+    roster = {}
+    after = archives.get(period, {})
+    expected = len(after["teams"]) if isinstance(after.get("teams"), list) else None
+    try:
+        candidate = json.loads(roster_path(target, str(league), season, period).read_text(encoding="utf-8"))
+        if _valid_cached(candidate, str(league), season, period, expected):
+            roster = candidate
+            if expected is None:
+                expected = roster.get("team_count")
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    try:
+        comparison = compare_archived(target, str(league), season, period)
+    except (OSError, ValueError, TypeError, KeyError):
+        comparison = {}
+    records, covered = [], []
+    # Compare independently structurally inspected days even if aggregate or
+    # name-based NHL crosschecks fail. Preserve those failures in the parent
+    # diagnostic. Never translate such observations into credited points.
+    for item in summary.get("daily_evidence", []):
+        if item.get("status") != "inspected":
+            continue
+        day = item["date"]
+        rows, meta = _dated_credit_snapshot(payloads.get(day))
+        if not meta.get("usable") and not (not rows and item.get("nhl_ga_crosscheck") == "verified_zero_game_day"):
+            continue
+        if len(rows) != item.get("active_entries"):
+            continue
+        if expected is None or item.get("teams_with_active_map") != expected:
+            continue
+        covered.append(day)
+        records.extend({"date": day, "team_id": str(t), "player_id": str(p),
+                        "observed_points": str(value),
+                        "date_marker_observed": item.get("date_marker_matches", 0) > 0}
+                       for (t, p), value in rows.items())
+    observation = {"league_id": str(league), "season": str(season), "period": period,
+                   "reporting_dates": [summary["start_date"], summary["end_date"]],
+                   "source": "fantrax_getLiveScoringStats_candidate_ACTIVE_object1",
+                   "covered_dates": covered, "records": records}
+    return summarize_player_credit(reconstruct_player_credit(roster, nhl, comparison,
+                                                              observations=observation))
+
+
 def probe_weekly_credit(*, league: str, season: str, period: int,
                         week_ending: str, client_factory=None,
                         archive_output: Path | None = None, nhl_crosscheck=True) -> dict:
@@ -406,6 +478,17 @@ def probe_weekly_credit(*, league: str, season: str, period: int,
                       acquisition_errors=errors, archive_errors=archive_errors)
         result['nhl_all_days_crosschecked'] = bool(nhl_crosscheck and
                   all(d.get('nhl_ga_crosscheck') in ('matched', 'verified_zero_game_day') for d in result['daily_evidence']))
+        try:
+            result['historical_player_credit_reconstruction'] = _reconstruct_weekly_player_evidence(
+                payloads, result, league=league, season=season, period=period,
+                archive_output=archive_output, archives=archives)
+        except Exception as exc:
+            # A new optional evidence projection must never suppress the
+            # established aggregate weekly diagnostic or leak provider data.
+            result['historical_player_credit_reconstruction'] = {
+                'status':'reconstruction_unavailable', 'reason':type(exc).__name__,
+                'verified_period_credit':False, 'credit_eligible':False,
+                'historical_lineup_verified':False, 'ledger_written':False}
         return result
     except Exception as exc:
         return dict(base, status='probe_failed',exception_type=type(exc).__name__)

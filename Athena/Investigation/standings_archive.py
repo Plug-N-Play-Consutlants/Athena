@@ -99,4 +99,20 @@ def load_snapshot(output: Path, league_id: str, season: str | int, period: int) 
 
 
 def compare_archived(output: Path, league_id: str, season: str | int, period: int, *, season_to_date: bool=False) -> dict[str, Any]:
-    return acquire_periods(period,lambda p: load_snapshot(output,league_id,season,p),season_to_date=season_to_date)
+    snapshots = {}
+    def fetch(number):
+        snapshot = load_snapshot(output, league_id, season, number)
+        snapshots[number] = snapshot
+        return snapshot
+    result = acquire_periods(period, fetch, season_to_date=season_to_date)
+    baseline = snapshots.get(result.get('baseline_period'))
+    current = snapshots.get(period)
+    same_teams = (baseline is not None and current is not None and
+                  {str(row['team_id']) for row in baseline['teams']} ==
+                  {str(row['team_id']) for row in current['teams']})
+    # Scope provenance comes from independently validated archives, not an
+    # inference made by a downstream scorer from a period number alone.
+    result.update(league_id=str(league_id), season=str(season),
+                  comparison_scope_verified=bool(same_teams and result.get('status') == 'compared'),
+                  comparison_kind='season_to_date' if season_to_date else 'period_delta')
+    return result

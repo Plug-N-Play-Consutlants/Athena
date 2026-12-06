@@ -1,3 +1,9 @@
+## v0.7.10.67.59 — League-Effective Lineup Eligibility and Transaction Timing
+
+- Separate JHLPAA reporting dates, provider roster boundaries, calculated lineup activation and transaction event chronology.
+- Preserve independent player-credit verification gates.
+- See Documentation/Development/v0.7.10.67.59_league_effective_lineup_eligibility.md for acceptance and limitations.
+
 ## v0.7.10.51.2 — Unified Fantasy Period Reporting & Release Metadata
 
 - Resolve explicit period numbers and exact date windows against the authoritative shared Fantrax period schedule; never silently substitute a different period.

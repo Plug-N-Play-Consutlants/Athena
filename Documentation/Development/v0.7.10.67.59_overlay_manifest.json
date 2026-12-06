@@ -1,0 +1,87 @@
+{
+  "version": "0.7.10.67.59",
+  "baseline_commit": "98a0780bedf4e2daae765ae33f8f4a02562030ec",
+  "files": [
+    {
+      "path": "Athena/Inquiry/execution.py",
+      "operation": "replace",
+      "sha256": "04511778af460bb35f99c6ebb21a084f5af772a0a5cebf05eb967a995efcbdfe",
+      "bytes": 13609
+    },
+    {
+      "path": "Athena/Investigation/editorial_newsroom.py",
+      "operation": "replace",
+      "sha256": "05395f41226394face4dc17c1d708e1dc3f1f5a70148b4fe761ed8b7cf774d68",
+      "bytes": 5453
+    },
+    {
+      "path": "Athena/Investigation/league_editorial.py",
+      "operation": "replace",
+      "sha256": "8c2f1fce1116414560a0b7e2e209d438465699c95a613579d9320b450dd25fd1",
+      "bytes": 6347
+    },
+    {
+      "path": "Athena/Investigation/league_recap.py",
+      "operation": "replace",
+      "sha256": "1882b45abd27ee11ad382d0f71ed7c1c29090b39e5b5b664e141a3468e2784d5",
+      "bytes": 20702
+    },
+    {
+      "path": "Athena/Investigation/multi_period_analysis.py",
+      "operation": "replace",
+      "sha256": "19f9963f8e36751d4fedb46463d64d5a886ccb4e81b97dc583656916234a1c17",
+      "bytes": 16340
+    },
+    {
+      "path": "Athena/Investigation/period_execution.py",
+      "operation": "replace",
+      "sha256": "d62c2dd5134cfe2748db249f229d86b9d71b7dbd27811de3e8a1395079672921",
+      "bytes": 43583
+    },
+    {
+      "path": "Athena/Investigation/period_timeline.py",
+      "operation": "replace",
+      "sha256": "4f91aab6500ed79b758b6ee7e5e7c87b6e34fe875310b0e76a390e6f94fb428a",
+      "bytes": 8347
+    },
+    {
+      "path": "Athena/Investigation/transaction_event_intelligence.py",
+      "operation": "replace",
+      "sha256": "e75f8d1367b30affa50e4213ba6dd20beec10c3546e0d69471d9f1a4427fbcfc",
+      "bytes": 11207
+    },
+    {
+      "path": "Core/version.py",
+      "operation": "replace",
+      "sha256": "70dfe162691b27da26e3fd1dd1753d51f9a0b1be03420afbb92f2e108b801076",
+      "bytes": 530
+    },
+    {
+      "path": "Scout/conversation/journalist_composition.py",
+      "operation": "replace",
+      "sha256": "915bec30ced9ca325a7321dd25e942487dcbfdccd800ecde26683766b0fdf875",
+      "bytes": 28911
+    },
+    {
+      "path": "Tests/test_league_effective_timeline_07106759.py",
+      "operation": "add",
+      "sha256": "9fb7e57f61b9969e85d95d87b8b0140e8f146ecf26378f02d4ddefc692366454",
+      "bytes": 3069
+    },
+    {
+      "path": "Documentation/Development/v0.7.10.67.59_league_effective_lineup_eligibility.md",
+      "operation": "add",
+      "sha256": "2b49419dad69bd36598fb24ca35fe09b1d228f73167cdd179b4dea1c1ff3713e",
+      "bytes": 2755
+    },
+    {
+      "path": "CHANGELOG.md",
+      "operation": "replace",
+      "sha256": "3fcc67264d0f9b1b97d73f7666fa624b6f458d7ef60891bc7194759ca88b9bd3",
+      "bytes": 12213
+    }
+  ],
+  "manifest_excludes_self": true,
+  "developer_tests": "70 passed; timeline and metadata validators passed",
+  "local_acceptance": "pending"
+}

@@ -24,7 +24,7 @@ def _points(row):
     return f"{row['period_points']:g}" if isinstance(row.get("period_points"), (int, float)) else None
 
 
-def _activity_context(history, period, comparison):
+def _activity_context(history, period, comparison, *, calendar=None):
     """Bounded league activity signals, never judgments about manager effort.
 
     A quiet week means no *recorded transactions*, not an inactive manager.
@@ -34,13 +34,16 @@ def _activity_context(history, period, comparison):
     records = (history.get("records") or []) if isinstance(history, dict) else []
     if not isinstance(records, list) or not isinstance(period, int) or period < 2:
         return {}
+    if (calendar or {}).get("league_reporting_policy"):
+        from Athena.Investigation.transaction_event_intelligence import reporting_records
+        records = [r for week in (period-1,period) for r in reporting_records(history,week,calendar)["events"]]
     observed = set()
     per_team = {}
     for record in records:
         if not isinstance(record, dict):
             continue
         try:
-            week = int(record.get("season_week") or record.get("period"))
+            week = int(record.get("event_period") or record.get("season_week") or record.get("period"))
         except (ValueError, TypeError):
             continue
         observed.add(week)
@@ -265,7 +268,7 @@ def compose_period_report(*, league_name, period, comparison, editorial, activit
     return "\n\n".join(lines)
 
 
-def research_period(*, league_name, period, comparison, editorial, activity, history=None, context=None, coverage=None):
+def research_period(*, league_name, period, comparison, editorial, activity, history=None, context=None, coverage=None, calendar=None):
     """Rank evidence-derived developments without generating narrative sentences."""
     rows = comparison.get("teams", []) if isinstance(comparison, dict) and comparison.get("status") == "compared" else []
     rows = [r for r in rows if isinstance(r, dict)]
@@ -304,7 +307,7 @@ def research_period(*, league_name, period, comparison, editorial, activity, his
         findings.append({"kind": "secondary_market", "team": None, "significance": 25, "transaction_count": len(other), "examples": [m.get("summary") for m in other if m.get("summary")][:2], "evidence": ["transactions"]})
     elif not trades and activity.get("transaction_count"):
         findings.append({"kind": "market", "team": None, "significance": 25, "transaction_count": activity["transaction_count"], "evidence": ["transactions"]})
-    quiet = _activity_context(history, period, comparison)
+    quiet = _activity_context(history, period, comparison, calendar=calendar)
     quiet_teams = quiet.get("quiet_teams") or []
     thriving = [r for r in leaders[:3] if _team(r) in quiet_teams and r["period_points"] >= leaders[0]["period_points"] * .9] if leaders else []
     for row in thriving:

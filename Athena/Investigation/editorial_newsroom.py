@@ -63,7 +63,7 @@ def transaction_inventory(research: dict) -> dict:
             'expected_count': editor.get('trade_count') if source_type == 'canonical_editorial' else None}
 
 
-def historical_trade_continuity(history: dict, period: int) -> dict:
+def historical_trade_continuity(history: dict, period: int, *, calendar=None) -> dict:
     """Count canonical trade participation across the last two periods.
 
     Only identified, completed trades with explicit week attribution contribute.
@@ -75,7 +75,10 @@ def historical_trade_continuity(history: dict, period: int) -> dict:
     from collections import Counter
     per_period = {}
     for week in (period - 1, period):
-        editorial = investigate_league_period(history, week)
+        bounds = dict(((calendar or {}).get("schedule") or {}).get(week) or {})
+        if bounds.get("league_reporting_policy"):
+            bounds["reporting_schedule"] = calendar["schedule"]
+        editorial = investigate_league_period(history, week, period_bounds=bounds)
         events = editorial.get('trades') or []
         counts = Counter()
         for event in events:

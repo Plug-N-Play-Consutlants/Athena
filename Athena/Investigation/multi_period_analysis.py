@@ -183,6 +183,8 @@ def investigate_multi_period(ctx, question: str) -> dict:
             from Athena.Investigation.fantrax_period_calendar import acquire_unified_period
             league, season = resolve_league_context(ctx.league_profile, ctx.standings_archive)
             transaction_calendar = acquire_unified_period(league, season)
+            from Athena.Investigation.period_timeline import league_reporting_calendar
+            transaction_calendar = league_reporting_calendar(transaction_calendar, league_name=(ctx.league_profile or {}).get("league_name", ""))
         except (ValueError, KeyError, OSError, TypeError):
             transaction_calendar = {'status':'unverified'}
         analysis = investigate_transactions(history, periods, calendar=transaction_calendar)

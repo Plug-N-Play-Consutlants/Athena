@@ -149,6 +149,8 @@ def execute_league_period(*, ctx: Any, question: str, inquiry: Any, profile: dic
         unified = acquire_unified_period(archive_league, archive_season)
         trace("provider.fantrax.unified_period", unified.get("status", "unavailable"),
               f"period={unified.get('period')}; source={unified.get('source')}; reason={unified.get('reason')}")
+        from Athena.Investigation.period_timeline import league_reporting_calendar, acquire_week_lock
+        unified = league_reporting_calendar(unified, league_name=profile.get("league_name", ""))
         schedule = unified.get("schedule") or {}
         date_request_unmatched = False
         invalid_date_request = explicit_period_label is not None and explicit_week is None and requested_dates is None
@@ -168,7 +170,9 @@ def execute_league_period(*, ctx: Any, question: str, inquiry: Any, profile: dic
             selected_period = resolve_archived_period(OUTPUT_DIR, archive_league, archive_season)
         explicit_period = explicit_week is not None or requested_dates is not None or explicit_period_label is not None
         archive_period_unverified = not explicit_period and unified.get("status") != "calendar_closed"
-        bounds = schedule.get(selected_period) or {}
+        bounds = dict(schedule.get(selected_period) or {})
+        if bounds.get("league_reporting_policy"):
+            bounds["reporting_schedule"] = schedule
         period_numbers = sorted(int(number) for number in schedule if str(number).isdigit())
         previous_period = max((number for number in period_numbers if selected_period is not None and number < selected_period), default=None)
         next_period = min((number for number in period_numbers if selected_period is not None and number > selected_period), default=None)
@@ -195,6 +199,8 @@ def execute_league_period(*, ctx: Any, question: str, inquiry: Any, profile: dic
             "requested_period_label": explicit_period_label,
             "requested_dates_matched": not date_request_unmatched if requested_dates is not None else None,
         }
+        period_calendar.update({k: bounds[k] for k in ("provider_start", "provider_end", "league_reporting_policy", "reporting_date_source") if k in bounds})
+        period_calendar["lineup_activation"] = acquire_week_lock(selected_period,bounds)
         trace("provider.fantrax.period_calendar", period_calendar["status"],
               f"period={selected_period}; source={period_calendar['source']}; completed={period_calendar['completed']}")
         trace("athena.period_timeline", "shared_boundary_verified" if bounds else "awaiting_verified_boundaries",
@@ -277,7 +283,12 @@ def execute_league_period(*, ctx: Any, question: str, inquiry: Any, profile: dic
             if standings_period is not None:
                 # Reconcile the calendar when archive fallback changes the period.
                 if standings_period != selected_period:
-                    bounds = schedule.get(standings_period) or {}
+                    bounds = dict(schedule.get(standings_period) or {})
+                    if bounds.get("league_reporting_policy"):
+                        bounds["reporting_schedule"] = schedule
+                    for key in ("provider_start", "provider_end", "league_reporting_policy", "reporting_date_source", "start_at", "end_at"):
+                        period_calendar[key] = bounds.get(key)
+                    period_calendar["lineup_activation"] = acquire_week_lock(standings_period, bounds)
                     period_calendar.update({
                         "period": standings_period, "start": bounds.get("start"), "end": bounds.get("end"),
                         "status": "verified_boundary" if bounds else "unverified",
@@ -510,7 +521,7 @@ def execute_league_period(*, ctx: Any, question: str, inquiry: Any, profile: dic
             league_name=profile['league_name'], period=standings_period,
             comparison=standings_comparison, editorial=editorial,
             activity=activity, history=ctx.transaction_history or {},
-            context=recap_context, coverage=evidence_coverage)
+            context=recap_context, coverage=evidence_coverage, calendar=unified)
         # Source-backed editorial continuity: never infer a multi-week streak
         # from one period delta, current rosters or an incomplete archive.
         from Athena.Investigation.editorial_storylines import investigate_storyline_continuity
@@ -523,7 +534,7 @@ def execute_league_period(*, ctx: Any, question: str, inquiry: Any, profile: dic
               "standings-derived league-wide editorial coverage")
         from Athena.Investigation.editorial_newsroom import historical_trade_continuity
         athena_research["editorial_trade_continuity"] = historical_trade_continuity(
-            ctx.transaction_history or {}, standings_period)
+            ctx.transaction_history or {}, standings_period, calendar=unified)
         trace("athena.editorial_storylines", storyline["status"],
               f"verified_signals={len(storyline['signals'])}")
         athena_research["period_calendar"] = period_calendar

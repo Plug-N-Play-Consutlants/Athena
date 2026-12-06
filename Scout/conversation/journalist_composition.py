@@ -407,6 +407,15 @@ def compose_journalist_report(*, research: dict) -> str:
             lines.extend(['Standings movement', '; '.join(movements) + '.'])
     market, inventory = _newsroom_market(research)
     if market: lines.extend(['The transaction wire', market])
+    activations = (research.get('editorial') or {}).get('prior_event_activations') or []
+    if activations:
+        descriptions = []
+        for event in activations:
+            names = [str(p.get('participant_name') or p.get('team_name') or '') for p in event.get('participants') or [] if isinstance(p, dict)]
+            participants = ' / '.join(n for n in names if n)
+            descriptions.append(f"Week {event['event_period']} {event.get('transaction_type') or 'transaction'}" + (f" ({participants})" if participants else ''))
+        lines.extend(['Roster changes taking effect', '; '.join(descriptions) + '. Provider roster-effective period is this week; these are not new transactions. Individual credited points remain independently unverified.'])
+
     continuity = _continuity(research, findings)
     trade_continuity = research.get('editorial_trade_continuity') or {}
     trade_stories = []

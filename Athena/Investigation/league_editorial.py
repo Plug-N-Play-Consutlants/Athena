@@ -38,6 +38,12 @@ def investigate_league_period(transaction_history, period, *, period_bounds=None
             dt = _parse_time(r.get("timestamp"))
             if dt is not None and start <= dt.date().isoformat() <= end:
                 records.append(r)
+    timing = None
+    if (period_bounds or {}).get("league_reporting_policy"):
+        from Athena.Investigation.transaction_event_intelligence import reporting_records
+        calendar = {"status":"calendar_closed", "league_reporting_policy":period_bounds["league_reporting_policy"], "schedule":period_bounds.get("reporting_schedule", {period:period_bounds})}
+        timing = reporting_records(transaction_history, period, calendar)
+        records = timing["events"]
     trades = [r for r in records if "trade" in str(r.get("transaction_type") or "").lower()]
     trade_teams = Counter()
     stories = []
@@ -70,6 +76,8 @@ def investigate_league_period(transaction_history, period, *, period_bounds=None
         summary = str(row.get("summary") or "").strip()
         if summary: moves.append({"summary":summary, "transaction_id":row.get("transaction_id"),"type":row.get("transaction_type")})
     return {"headline":headline,"opening":opening,"trades":stories,"other_moves":moves,
+            "prior_event_activations":(timing or {}).get("prior_event_activations", []),
+            "unresolved_event_ids":(timing or {}).get("unresolved_ids", []),
             "trade_count":len(trades),"record_count":len(records),"multiple_trade_teams":multi,
             "missing_evidence":["Period standings and prior-period movement", "Week-specific player scoring and deployment", "Team roster construction and keeper priorities"],
             "evidence_boundary":"Trade directions and recorded acquisitions are facts; motivations, winners and standings impact remain hypotheses."}

@@ -122,6 +122,10 @@ def summarize_recent_league_activity(transaction_history: Dict[str, Any], *, day
                 dt = _parse_time(r.get("timestamp"))
                 if dt is not None and start <= dt.date().isoformat() <= end:
                     scoped.append(r)
+    if period is not None and (period_bounds or {}).get("league_reporting_policy"):
+        from Athena.Investigation.transaction_event_intelligence import reporting_records
+        calendar={"status":"calendar_closed","league_reporting_policy":period_bounds["league_reporting_policy"],"schedule":period_bounds.get("reporting_schedule",{period:period_bounds})}
+        scoped=reporting_records(transaction_history,int(period),calendar)["events"]
     # If canonical rows carry explicit season-week semantics but timestamps are
     # unavailable, use the latest observed week as a bounded fallback.
     if period is None and not scoped and records and undated:

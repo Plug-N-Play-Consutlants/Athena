@@ -53,7 +53,7 @@ def _bounds(calendar):
     if (calendar or {}).get('status') not in ('calendar_closed','no_completed_period'):
         return {}
     # Roster-period calendars establish eligibility, not event-week assignment.
-    if (calendar or {}).get('boundary_kind') != 'scoring':
+    if (calendar or {}).get('boundary_kind') != 'scoring' and (calendar or {}).get('league_reporting_policy') != 'JHLPAA_Monday_Sunday':
         return {}
     result={}
     for number, interval in (calendar.get('schedule') or {}).items():
@@ -72,7 +72,7 @@ def _bounds(calendar):
 
 def _classification(record, calendar):
     """Return event period, source; do not infer from roster-effective week."""
-    timestamp = _event_datetime((record.get('event_timestamp') or record.get('timestamp')))
+    timestamp = _event_datetime(record.get('approval_timestamp') or record.get('event_timestamp') or record.get('timestamp'))
     bounds = _bounds(calendar)
     if timestamp is not None and bounds:
         matching=[p for p,(start,end) in bounds.items() if start <= timestamp.date() <= end]
@@ -97,7 +97,7 @@ def _classification(record, calendar):
             continue
     # The provider calendar may be absent from a historical snapshot. Preserve
     # legacy period-labeled observations without claiming event-date certainty.
-    if not bounds:
+    if not bounds and not (calendar or {}).get('league_reporting_policy'):
         try:
             value=int(record.get('roster_effective_period') or record.get('season_week') or record.get('period'))
             return value, 'unverified_effective_period_fallback'
@@ -178,3 +178,37 @@ def investigate_transactions(history: dict, periods: list[int], *, calendar=None
             'event_time_based_count':date_verified_count,
             'coverage':'calendar_event_date' if date_verified_count else 'unverified_effective_period_fallback',
             'unresolved_ids':unresolved}
+
+
+
+def reporting_records(history, period, calendar):
+    """Separate recorded events from provider-effective activation observations."""
+    events, activations, unresolved = [], [], []
+    seen=set()
+    for row in (history or {}).get('records') or []:
+        if not isinstance(row,dict):
+            continue
+        identity=row.get('transaction_id')
+        if identity and identity in seen:
+            continue
+        if identity: seen.add(identity)
+        if str(row.get('status') or '').lower() not in ('executed','completed','approved'):
+            unresolved.append(identity)
+            continue
+        event, source=_classification(row,calendar)
+        if event is None or source=='unverified_effective_period_fallback':
+            unresolved.append(identity)
+            continue
+        try:
+            effective=int(row.get('roster_effective_period') or row.get('season_week') or row.get('period'))
+        except (ValueError,TypeError):
+            effective=None
+        enriched={**row,'event_period':event,'event_period_source':source,
+                  'roster_effective_period':effective,
+                  'approval_timestamp':row.get('approval_timestamp'),
+                  'completion_timestamp':row.get('completion_timestamp'),
+                  'ownership_timestamp':row.get('ownership_timestamp'),
+                  'activation_timestamp':row.get('activation_timestamp')}
+        if event==period: events.append(enriched)
+        if effective==period and event<period: activations.append(enriched)
+    return {'events':events,'prior_event_activations':activations,'unresolved_ids':unresolved}

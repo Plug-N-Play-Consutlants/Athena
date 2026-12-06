@@ -82,3 +82,83 @@ def earliest_lock(period_id: str, scheduled_puck_drops: list[datetime], *, offse
     window = PeriodWindow(period_id, first, offset_minutes)
     _ = window.lock_at
     return window
+
+
+
+def league_reporting_calendar(calendar: dict, *, league_name: str) -> dict:
+    """Apply the confirmed JHLPAA weekly policy without rewriting provider instants.
+
+    Only an identified JHLPAA points-based roster calendar with a Monday anchor
+    can establish this mapping. Tuesday starts after off-days are derived from
+    that anchor and period sequence, not from the provider end date.
+    """
+    from datetime import date
+    from zoneinfo import ZoneInfo
+    if 'jhlpaa' not in str(league_name).casefold() or calendar.get('boundary_kind') != 'points_based_roster_period' or calendar.get('status') not in ('calendar_closed', 'no_completed_period'):
+        return calendar
+    schedule = calendar.get('schedule') or {}
+    try:
+        rows = sorted((int(k), v) for k,v in schedule.items())
+        eastern = ZoneInfo('America/Toronto')
+        starts = [(n, _aware(datetime.fromisoformat(v['start_at'])).astimezone(eastern).date()) for n,v in rows]
+        anchors = {d - timedelta(days=7*n) for n,d in starts if d.weekday()==0}
+        if len(anchors)!=1:
+            return calendar
+        anchor = anchors.pop()
+        mapped = {}
+        for (n,v),(_,provider_day) in zip(rows, starts):
+            monday = anchor + timedelta(weeks=n)
+            sunday = monday + timedelta(days=6)
+            if not monday <= provider_day <= sunday:
+                return calendar
+            mapped[n] = {**v, 'provider_start':v['start'], 'provider_end':v['end'],
+                         'start':monday.isoformat(),'end':sunday.isoformat(),
+                         'league_reporting_policy':'JHLPAA_Monday_Sunday',
+                         'reporting_date_source':'commissioner_policy_and_provider_period_sequence'}
+        chosen = mapped.get(calendar.get('period'), {})
+        return {**calendar,'provider_schedule':schedule,'schedule':mapped,
+                'start':chosen.get('start'),'end':chosen.get('end'),
+                'league_reporting_policy':'JHLPAA_Monday_Sunday'}
+    except (ValueError, TypeError, KeyError, OverflowError):
+        return calendar
+
+
+def scheduled_week_lock(period_id, start, end, payload):
+    """NHL gameWeek evidence must cover every league reporting date."""
+    from datetime import date
+    from zoneinfo import ZoneInfo
+    from Athena.Investigation.nhl_period_production import _schedule_starts
+    result={'status':'schedule_unverified','lock_at':None,'first_scheduled_start':None,
+            'credit_eligible':False,'historical_lineup_verified':False}
+    try:
+        first,last=date.fromisoformat(start),date.fromisoformat(end)
+        if first.weekday()!=0 or last-first!=timedelta(days=6):
+            return result
+        days=payload['gameWeek']
+        required={first+timedelta(days=i) for i in range(7)}
+        if len(days)!=7 or {date.fromisoformat(d['date']) for d in days}!=required:
+            return result
+        games=_schedule_starts(payload)
+        local=ZoneInfo('America/Toronto')
+        for day in days:
+            if any(games[g['id']].astimezone(local).date()!=date.fromisoformat(day['date']) for g in day['games']):
+                return result
+        if not games:
+            return {**result,'status':'no_scheduled_games'}
+        window=earliest_lock(str(period_id),list(games.values()))
+        return {**result,'status':'calculated_from_scheduled_start','lock_at':window.lock_at.isoformat(),
+                'first_scheduled_start':window.first_puck_drop.isoformat(), 'source':'NHL gameWeek.startTimeUTC + JHLPAA five-minute policy'}
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return result
+
+
+def acquire_week_lock(period_id, bounds, *, client_factory=None):
+    if bounds.get('league_reporting_policy')!='JHLPAA_Monday_Sunday':
+        return {'status':'league_policy_unverified','lock_at':None,'credit_eligible':False}
+    try:
+        if client_factory is None:
+            from Providers.NHL.nhl_client import NHLClient
+            client_factory=NHLClient
+        return scheduled_week_lock(period_id,bounds['start'],bounds['end'],client_factory().get_web('schedule/'+bounds['start']))
+    except Exception as exc:
+        return {'status':'schedule_unavailable','lock_at':None,'credit_eligible':False,'reason':type(exc).__name__}
